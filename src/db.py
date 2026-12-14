@@ -137,3 +137,23 @@ def get_meta(key: str, default=None):
     except sqlite3.OperationalError:
         return default
     return json.loads(row[0]) if row else default
+
+
+def use_app_copy():
+    """기준 DB가 바뀌면 새 로컬 작업 DB를 만든다. 오프라인·테스트 DB는 그대로 사용한다."""
+    if config.OFFLINE_DEMO or config.IS_SYNTHETIC or db_path()!=config.ROOT/"data"/"market_lens.db":
+        return
+    import hashlib
+    import os
+    import tempfile
+    source=db_path()
+    directory=config.DATA_DIR/".local"
+    directory.mkdir(exist_ok=True,mode=0o700)
+    with source.open("rb") as fp:
+        digest=hashlib.file_digest(fp,"sha256").hexdigest()[:16]
+    dest=directory/f"market-{digest}.db"
+    if not dest.exists():
+        with tempfile.NamedTemporaryFile(dir=directory,delete=False) as tmp:
+            tmp.write(source.read_bytes())
+        os.replace(tmp.name,dest)
+    set_db_path(dest)

@@ -14,6 +14,7 @@ import pandas as pd
 import config
 from src.agents.common import badge_value, numberless_label
 from src.agents.facts import FactRegistry, fmt_num, fmt_pct
+from src.llm.usage import tool
 from src.agents.state import trace_event
 from src.analysis import context as ctxmod
 from src.analysis.datastore import get_store
@@ -48,14 +49,17 @@ def _similar_records(df: pd.DataFrame) -> list[dict]:
 
 
 def run(state: dict) -> dict:
+    tool("SQLite · 사건과 SPY 수정종가")
     store = get_store()
     qd = state["query_event"]
     q = Query(event_type=qd["event_type"], ticker=qd["ticker"], attrs=qd["attrs"], t0=qd["t0"],
               description=qd["description"], event_id=qd.get("event_id"))
     start = int(state.get("expansion_level") or 0)
+    tool("과거 표본 검색")
     df, level, exp_log = search_with_expansion(store, q, start_level=start)
     H = config.MAIN_HORIZON
 
+    tool("CAR 집계 · 부트스트랩")
     aggs = {k: aggregate(df[f"car{k}"].values if len(df) else []) for k in config.HORIZONS}
     a5 = aggs[H]
     code_label = confidence_label(a5)
@@ -143,6 +147,9 @@ def run(state: dict) -> dict:
     badges = ["검색 확장"] if level > start else []
     if level >= 3:
         badges.append("방향 무관 포함")
+    if state.get("scenario", "").startswith("briefing/") and (level >= 3 or a5["n"] < config.MIN_SAMPLE or leak):
+        return {"status": "withheld", "stats": stats, "similar": _similar_records(df),
+                "trace": [trace_event(NODE, "stop", msg + " · 동일 방향의 검증 가능한 표본 부족으로 전망 보류")]}
     return {
         "similar": _similar_records(df), "expansion_level": level, "expansion_log": exp_log,
         "stats": stats, "facts": fr.to_dict(), "counterexamples": counterexamples,

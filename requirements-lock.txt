@@ -1,4 +1,4 @@
-# 테스트한 정확한 버전(Python 3.13). 설치 문제가 있으면 requirements.txt를 쓰세요.
+# Python 3.12에서 검증한 직접 의존성
 google-genai==3.9.0
 Jinja2==3.1.6
 langgraph==1.3.3
@@ -13,3 +13,5 @@ requests==2.34.2
 scipy==1.18.1
 streamlit==1.68.0
 yfinance==1.8.0
+packaging==26.4
+tzdata==2026.6

@@ -15,7 +15,8 @@ from src.agents.facts import FactRegistry
 from src.agents.schemas import ReportSummary
 from src.agents.state import trace_event
 from src.analysis.datastore import get_store
-from src.llm.client import complete_json, schema_hint
+from src.llm.usage import tool
+from src.llm.client import CacheMiss, LLMError, complete_json, schema_hint
 
 NODE = "report_agent"
 
@@ -53,6 +54,8 @@ def _save_forecast(state: dict, run_id: str) -> None:
 
 
 def run(state: dict) -> dict:
+    if state.get("unresolved") or (state.get("critique") or {}).get("verdict") != "pass":
+        return {"status": "withheld", "trace": [trace_event(NODE, "stop", "검증 미통과로 전망 저장 보류")]}
     q = state["query_event"]
     fc = state["forecast"]
     fr = FactRegistry(state["facts"])
@@ -70,12 +73,11 @@ def run(state: dict) -> dict:
         if find_raw_numbers(summ["headline"]) or find_raw_numbers(summ["summary"]):
             summ, note = _fallback(state), " (요약 문장에 원시 숫자 → 템플릿 요약으로 대체)"
     except Exception as e:
-        summ, llm_meta, note = _fallback(state), {"error": str(e)}, " (LLM 요약 실패 → 템플릿 요약)"
+        reason = str(e) if isinstance(e, (CacheMiss, LLMError)) else type(e).__name__
+        summ, llm_meta, note = _fallback(state), {"error": reason}, f" (템플릿 요약 사용 · {reason})"
     report = {"headline": summ["headline"], "summary": summ["summary"],
               "generated_for": q["t0"], "disclaimer": config.DISCLAIMER}
+    tool("검증된 전망 저장 요청")
     _save_forecast(state, state.get("run_id", ""))
-    unresolved = state.get("unresolved") or []
-    msg = "보고서 생성 완료" + (f", 검증 미통과 항목 {len(unresolved)}건 표시" if unresolved else "") + note
     return {"report": report, "status": "ok",
-            "trace": [trace_event(NODE, "done", msg, llm=llm_meta,
-                                  badges=["미통과 표시"] if unresolved else [])]}
+            "trace": [trace_event(NODE, "done", "보고서 생성 완료" + note, llm=llm_meta)]}

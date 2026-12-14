@@ -1,0 +1,85 @@
+:root{--panel:#13181e;--panel2:#1b222b;--line:#29313a;--muted:#a2afbf;--accent:#51dec3;--warn:#ffc173;--text:#edf2f7}
+.stMainBlockContainer{max-width:1580px;padding:2.3rem 3.3vw 4rem}
+header[data-testid="stHeader"]{height:1.6rem;background:transparent;pointer-events:none}
+header[data-testid="stHeader"] button{pointer-events:auto}
+.stApp{font-variant-numeric:tabular-nums}
+.stApp [role="tablist"]{gap:clamp(1rem,2.7vw,2.7rem)}
+.stApp [role="tab"] p{font-size:15px;font-weight:600}
+.stApp [role="tab"][aria-selected="false"],.stApp .stCaptionContainer{color:var(--muted)}
+.stApp .stHtml{min-width:0;max-width:100%}
+.ml-scroll{overflow-x:auto;max-width:100%;padding-bottom:2px}
+.ml-scroll :is(.ml-card,.ml-kpis){margin:0}
+.ml-scroll .ml-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ml-scroll :is(.ml-kpi,.ml-li){overflow-wrap:anywhere}
+.ml-scroll .sc-grid{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+.ml-scroll .ml-kpi .v{font-size:clamp(18px,1.45vw,24px)}
+.lens,.lens *{box-sizing:border-box;line-height:1.5;overflow-wrap:anywhere}
+.lens{font-size:14px;color:var(--text);letter-spacing:-.016em;font-variant-numeric:tabular-nums;word-break:keep-all}
+.lens b,.lens strong{font-weight:650}
+.lens small,.lens .meta{font-size:12px;color:var(--muted);font-weight:450}
+.lens .caps{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.09em;color:var(--accent)}
+.lens .muted{color:var(--muted)}
+.lens .green{color:var(--accent)}
+.lens .amber{color:var(--warn)}
+.lens .line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.lens .brand{font-size:19px;letter-spacing:.025em;font-weight:760;display:flex;align-items:center;gap:10px}
+.lens .brand img{width:33px;height:33px}
+.lens .status{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.lens .tag{display:inline-flex;align-items:center;gap:6px;font-weight:650;font-size:11.5px;letter-spacing:.025em;color:var(--accent);background:#13332f;border:1px solid #224941;padding:3px 8px;border-radius:5px}
+.lens .tag.P0{color:#ffc27a;background:#31261a;border-color:#523b20}
+.lens .tag.P2{color:#b2cbfa;background:#1c273a;border-color:#2b405e}
+.lens .dot{width:6px;height:6px;display:inline-block;border-radius:50%;background:currentColor}
+.lens .section{font-size:18px;font-weight:650;letter-spacing:-.035em}
+.lens .metricset{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));padding:17px 0;background:var(--panel);border:1px solid var(--line);border-radius:12px;gap:12px 0}
+.lens .measure{padding:0 clamp(12px,1.65vw,28px);border-left:1px solid var(--line)}
+.lens .measure:first-child{border:0}
+.lens .measure span{font-size:13px;font-weight:500;color:#afbbca;display:flex;align-items:center;gap:8px}
+.lens .measure strong{font-size:clamp(21px,1.85vw,30px);letter-spacing:-.035em;display:block;margin-top:5px;line-height:1.25}
+.lens .measure img{color:#8c9bad;width:16px}
+.lens .board{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:18px 22px;margin-bottom:14px}
+.lens .lead{margin:15px 0 8px;font-size:clamp(20px,1.6vw,26px);font-weight:680;letter-spacing:-.036em}
+.lens .desc{color:#c2cedb;font-size:14px;margin:7px 0;line-height:1.7}
+.lens .analysis{border-left:2px solid #359884;margin:16px 0 0;padding:0 0 0 14px;font-size:14px}
+.lens .summaryrow{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.lens .summaryrow:last-child{padding-bottom:0}
+.lens .summaryrow .number{font:500 13px ui-monospace,monospace;color:#99abbe}
+.lens .summaryrow .headline{font-weight:560;font-size:15px;letter-spacing:-.015em}
+.lens .row{padding:11px 0;border-top:1px solid var(--line);font-size:13px}
+.lens .row:last-child{padding-bottom:0}
+.lens .price{font-size:25px;font-weight:650;letter-spacing:-.04em}
+.lens .stock{display:grid;grid-template-columns:1fr minmax(48px,1fr) 1fr;align-items:center;gap:12px}
+.lens .stock img{width:100%;height:36px}
+.lens .area{width:100%;height:115px;display:block;margin-top:10px}
+.lens .divider{margin:15px 0 0;border-bottom:1px solid var(--line)}
+.lens .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px}
+.lens .step{background:var(--panel);border-radius:8px;padding:14px;border:1px solid var(--line)}
+.lens .step strong{display:block;margin:5px 0;font-size:15px}
+.lens .pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:15px}
+.lens .pair div{border-top:1px solid var(--line);padding-top:10px}
+.lens .pair small{display:block;font-size:12px;margin-bottom:5px}
+.lens .note{background:#142522;color:#b5ede0;border-radius:6px;padding:10px 14px;margin-top:12px}
+.lens .step.active{border-color:var(--accent);background:#142522}
+.lens .step.retry{border-color:var(--warn);background:#2c2218}
+.lens .step.done{border-top-color:#3bbea3}
+.lens .step.error{border-color:#f3797b}
+.lens .lane{display:grid;grid-template-columns:32px minmax(100px,16%) 1fr minmax(64px,12%);align-items:start;gap:12px;padding:16px 0;border-bottom:1px solid var(--line)}
+.lens .lane small{display:block;margin-top:4px}
+.lens .lane:last-child{border:none}
+@media(max-width:800px){
+ .stMainBlockContainer{padding:2.4rem 16px 3rem}
+ .stApp [role="tab"] p{font-size:14px}
+ .lens .board{padding:16px}
+ .lens .metricset{grid-template-columns:repeat(2,1fr);padding:12px 0}
+ .lens .measure:nth-child(odd){border-left:0}
+ .lens .measure:last-child:nth-child(odd){grid-column:span 2;display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:8px}
+ .lens .status{gap:6px 10px}
+ .lens .lane{grid-template-columns:20px 1fr auto;gap:8px}
+ .lens .lane div:nth-child(3){grid-column:2/4;grid-row:2}
+ .lens .pair{grid-template-columns:1fr;gap:10px}
+ .ml-scroll .ml-kpi{padding:10px 8px}
+ .ml-scroll .ml-kpi .v{font-size:16px}
+ .lens .summaryrow{grid-template-columns:20px 1fr auto;gap:7px}
+}
+
+.stApp button[kind="primary"] p,.stApp button[kind="primaryFormSubmit"] p{font-weight:650;color:#062823}
+.lens .ml-up{color:#4fdbab}.lens .ml-down{color:#ff7986}

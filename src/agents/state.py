@@ -36,7 +36,7 @@ class LensState(TypedDict, total=False):
     actual_outcome: dict           # 사후 확인(전망 에이전트에게는 보여주지 않음)
 
     trace: Annotated[list[dict], operator.add]
-    status: str                    # ok | out_of_scope | error
+    status: str                    # ok | out_of_scope | withheld | error
     error: str
 
 

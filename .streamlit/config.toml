@@ -1,12 +1,19 @@
 [theme]
 base = "dark"
-primaryColor = "#2dd4bf"
-backgroundColor = "#0f1115"
-secondaryBackgroundColor = "#171a21"
-textColor = "#e6e8ec"
+primaryColor = "#47ddc2"
+backgroundColor = "#0b0e12"
+secondaryBackgroundColor = "#151a20"
+textColor = "#edf2f7"
+borderColor = "#29313b"
+baseRadius = "0.55rem"
+showWidgetBorder = true
 
 [server]
 headless = true
+maxUploadSize = 5
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

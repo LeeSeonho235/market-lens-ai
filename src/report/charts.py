@@ -53,7 +53,7 @@ def car_path(similar: list[dict], actual: dict | None = None, light: bool = Fals
     fig.add_vline(x=0, line=dict(color="rgba(200,200,200,.5)", dash="dash"))
     fig.add_annotation(x=0, y=1, yref="paper", text="T0", showarrow=False, yanchor="bottom")
     fig.update_xaxes(title_text="T0 기준 거래일", dtick=5)
-    return _layout(fig, "사건 전후 누적 초과수익률(SPY 대비, T0-1 종가=0)", light)
+    return _layout(fig, "SPY 대비 누적 초과수익률 · T0-1 기준", light)
 
 
 def mean_bars(stats: dict, light: bool = False, palette: str = "us") -> go.Figure:
@@ -63,11 +63,13 @@ def mean_bars(stats: dict, light: bool = False, palette: str = "us") -> go.Figur
     meds = [stats["aggs"][str(h)]["median"] for h in hs]
     cols = [f"rgb({p['up']})" if (m or 0) > 0 else f"rgb({p['down']})" for m in means]
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=[f"CAR{h}" for h in hs], y=means, marker_color=cols, name="평균",
-                         text=[("N/A" if m is None else f"{m:+.2%}") for m in means], textposition="outside"))
+    fig.add_trace(go.Bar(x=[f"CAR{h}" for h in hs], y=means, marker_color=cols, name="평균", hovertemplate="%{x} 평균 %{y:+.2%}<extra></extra>"))
     fig.add_trace(go.Scatter(x=[f"CAR{h}" for h in hs], y=meds, mode="markers", name="중앙값",
                              marker=dict(symbol="diamond", size=10, color="#e5e7eb" if not light else "#111827")))
-    return _layout(fig, "기간별 평균·중앙값 (값 직접 표기)", light)
+    labels = ["—" if m is None else f"{m:+.2%}" for m in means]
+    fig.update_xaxes(tickmode="array", tickvals=[f"CAR{h}" for h in hs],
+                     ticktext=[f"CAR{h}<br>{label}" for h, label in zip(hs, labels)])
+    return _layout(fig, "기간별 평균과 중앙값", light)
 
 
 def backtest_bars(summary, light: bool = False) -> go.Figure:
@@ -80,11 +82,11 @@ def backtest_bars(summary, light: bool = False) -> go.Figure:
         err = dict(type="data", symmetric=False, array=[hi - vals[0], 0, 0, 0],
                    arrayminus=[vals[0] - lo, 0, 0, 0], color="#fbbf24", thickness=2, width=10) \
             if (lo == lo and hi == hi) else None
-        fig.add_trace(go.Bar(x=[n.replace("기준: ", "") for n in names], y=vals, error_y=err,
+        fig.add_trace(go.Bar(x=["정량 모델", "항상 상승", "모멘텀", "무작위"], y=vals, error_y=err,
                              marker_color=["#2dd4bf", "#6b7280", "#6b7280", "#4b5563"],
                              text=[("N/A" if v != v else f"{v:.1%}") for v in vals], textposition="inside",
-                             insidetextanchor="end"))
-        fig.add_hline(y=0.5, line=dict(color="rgba(200,200,200,.5)", dash="dot"))
-    fig = _layout(fig, "방향 적중률 vs 기준 모델 (노란 막대: 95% 신뢰구간)", light)
+                             insidetextanchor="middle", textfont=dict(size=13)))
+        fig.add_hline(y=0.5, layer="below", line=dict(color="rgba(200,200,200,.5)", dash="dot"))
+    fig = _layout(fig, "방향 적중률 · 노란 선은 95% 신뢰구간", light)
     fig.update_yaxes(tickformat=".0%", range=[0, 1])
     return fig

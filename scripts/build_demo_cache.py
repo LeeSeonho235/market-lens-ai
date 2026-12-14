@@ -38,6 +38,12 @@ def summarize(out: dict) -> str:
     return f"{out.get('status')} | {' → '.join(nodes)}" + (f" | {out.get('error')}" if out.get("error") else "")
 
 
+def verified(out: dict) -> bool:
+    return bool(out.get("status") == "ok" and out.get("report") and not out.get("unresolved")
+                and out.get("critique", {}).get("verdict") == "pass"
+                and not any(t.get("llm", {}).get("error") for t in out["trace"]))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", nargs="*")
@@ -46,18 +52,18 @@ def main() -> int:
     prov, model = provider_and_model()
     print(f"LLM: {prov} / {model}")
     scs = [s for s in SC.load() if not args.only or s["id"] in args.only]
-    ok = True
+    ok = bool(scs)
     if not args.verify_only:
         print("\n[1] 라이브 실행으로 캐시 채우기")
         for s in scs:
             t = time.time()
             out = run_one(s, "live")
             print(f"  {s['id']:<28} {summarize(out)} ({time.time() - t:.1f}s)")
-            ok &= out.get("status") in ("ok", "out_of_scope")
+            ok &= verified(out)
     print("\n[2] 데모 모드 재생 확인(캐시만 사용)")
     for s in scs:
         out = run_one(s, "demo")
-        hit = out.get("status") in ("ok", "out_of_scope")
+        hit = verified(out) and all(t.get("llm", {}).get("cached", True) for t in out["trace"])
         ok &= hit
         print(f"  {'OK ' if hit else 'MISS'} {s['id']:<28} {summarize(out)}")
     print("\n결과:", "모든 시나리오가 캐시만으로 재생됩니다." if ok else "실패한 시나리오가 있습니다(위 로그 확인).")

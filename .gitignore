@@ -24,3 +24,8 @@ data/backtest_synthetic*.csv
 .DS_Store
 .idea/
 .vscode/
+
+# 개인 프로필, 피드백, 뉴스 캐시 및 로컬에서 계산한 결과
+data/.local/
+data/backtest_results*.csv
+.ruff_cache/

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 import config
 from src import db
+from src.llm import usage as meter
 
 log = logging.getLogger(__name__)
 
@@ -80,25 +81,33 @@ def _extract_json(text: str) -> dict:
         raise
 
 
-def _call_gemini(model: str, system: str, prompt: str, schema: type[BaseModel]) -> tuple[str, int | None]:
+def _status(exc):
+    for value in (getattr(exc, "status_code", None), getattr(exc, "code", None),
+                  getattr(getattr(exc, "response", None), "status_code", None)):
+        if str(value).isdigit():
+            return int(value)
+    return None
+
+
+def _call_gemini(model: str, system: str, prompt: str, schema: type[BaseModel], *, structured=True) -> tuple[str, int | None]:
     if not config.GEMINI_API_KEY:
         raise LLMError(".env에 GEMINI_API_KEY가 없습니다.")
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=config.GEMINI_API_KEY)
+    options = types.HttpOptions(timeout=int(config.LLM_TIMEOUT_SECONDS * 1000),
+                                retry_options=types.HttpRetryOptions(attempts=1))
     cfg = dict(system_instruction=system, temperature=config.LLM_TEMPERATURE,
                response_mime_type="application/json")
-    try:
-        resp = client.models.generate_content(
-            model=model, contents=prompt,
-            config=types.GenerateContentConfig(**cfg, response_json_schema=schema.model_json_schema()))
-    except Exception as e:  # 스키마 기능이 안 맞으면 JSON 모드만으로 재시도
-        log.warning("Gemini 스키마 모드 실패, JSON 모드로 재시도: %s", e)
+    if structured:
+        cfg["response_json_schema"] = schema.model_json_schema()
+    with genai.Client(api_key=config.GEMINI_API_KEY, http_options=options) as client:
+        meter.generation("gemini", model, "calls")
         resp = client.models.generate_content(model=model, contents=prompt,
                                               config=types.GenerateContentConfig(**cfg))
     usage = getattr(resp, "usage_metadata", None)
     tokens = getattr(usage, "total_token_count", None) if usage else None
+    meter.received(tokens, getattr(usage, "prompt_token_count", None))
     return resp.text or "", tokens
 
 
@@ -109,21 +118,26 @@ def _call_openai(model: str, system: str, prompt: str, schema: type[BaseModel]) 
         raise LLMError(".env에 LLM_MODEL(OpenAI 모델명)을 넣으세요.")
     from openai import OpenAI
 
-    client = OpenAI(api_key=config.OPENAI_API_KEY)
-    resp = client.chat.completions.create(
-        model=model, temperature=config.LLM_TEMPERATURE,
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
+    with OpenAI(api_key=config.OPENAI_API_KEY, timeout=config.LLM_TIMEOUT_SECONDS, max_retries=0) as client:
+        meter.generation("openai", model, "calls")
+        resp = client.chat.completions.create(
+            model=model, temperature=config.LLM_TEMPERATURE,
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
     tokens = resp.usage.total_tokens if resp.usage else None
+    meter.received(tokens, getattr(resp.usage, "prompt_tokens", None))
     return resp.choices[0].message.content or "", tokens
 
 
 def complete_json(task: str, system: str, prompt: str, schema: type[BaseModel], mode: str = "live",
-                  mock_fn: Callable[[], dict] | None = None, max_attempts: int = 4) -> LLMResult:
+                  mock_fn: Callable[[], dict] | None = None, max_attempts: int = 2) -> LLMResult:
     provider, model = provider_and_model()
     key = cache_key(provider, model, task, system, prompt, schema.__name__)
+    meter.tool("SQLite · 응답 캐시")
     hit = _cache_get(key)
     if hit is not None:
+        meter.generation(provider,model,"cache_hits")
+        log.info("LLM task=%s model=%s cache=hit", task, model)
         return LLMResult(hit, True, provider, model, None, 0)
     if mode == "demo":
         raise CacheMiss(f"데모 캐시에 없음(task={task}). `python scripts/build_demo_cache.py`로 먼저 캐시를 만드세요.")
@@ -131,33 +145,71 @@ def complete_json(task: str, system: str, prompt: str, schema: type[BaseModel], 
     if provider == "mock":
         if mock_fn is None:
             raise LLMError(f"mock 응답 함수가 없습니다(task={task}).")
+        meter.generation(provider,model,"mock")
         data = schema.model_validate(mock_fn()).model_dump()
         _cache_put(key, provider, model, task, prompt, data)
         return LLMResult(data, False, provider, model, 0, 1)
 
+    if re.search(r"(?i)(?:[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:sk-|ghp_|AIza)[\w-]{16,}|(?:api[_-]?key|password|access_token|authorization)\s*[:=]\s*\S+|010[- ]?\d{4}[- ]?\d{4})", prompt):
+        raise LLMError("개인 연락처 또는 인증정보로 보이는 값이 있어 모델 전송을 중단했습니다.")
     call = {"gemini": _call_gemini, "openai": _call_openai}.get(provider)
     if call is None:
         raise LLMError(f"알 수 없는 LLM_PROVIDER: {provider}")
 
-    cur_prompt, last_err, total_tokens = prompt, None, 0
-    for attempt in range(1, max_attempts + 1):
+    # Schema fallback and transient retries share one request budget.
+    cur_prompt, total_tokens, structured = prompt, 0, True
+    limit = min(2, max(1, max_attempts))
+    for attempt in range(1, limit + 1):
+        start = time.monotonic()
+        log.info("LLM start task=%s model=%s attempt=%d/%d", task, model, attempt, limit)
         try:
-            text, tokens = call(model, system, cur_prompt, schema)
-            total_tokens += tokens or 0
-            data = schema.model_validate(_extract_json(text)).model_dump()
-            _cache_put(key, provider, model, task, prompt, data)
-            return LLMResult(data, False, provider, model, total_tokens, attempt)
-        except (ValidationError, json.JSONDecodeError) as e:
-            last_err = e
-            cur_prompt = prompt + f"\n\n[이전 응답 형식 오류]\n{str(e)[:800]}\n스키마에 맞는 JSON만 다시 출력하세요."
+            kwargs = {"structured": structured} if provider == "gemini" else {}
+            text, tokens = call(model, system, cur_prompt, schema, **kwargs)
         except LLMError:
             raise
-        except Exception as e:  # 429(무료 티어 분당 한도) 등
-            last_err = e
-            wait = min(60, 5 * 2 ** attempt)
-            log.warning("LLM 호출 실패(%s), %ds 후 재시도: %s", task, wait, e)
-            time.sleep(wait)
-    raise LLMError(f"LLM 응답 실패(task={task}): {last_err}")
+        except Exception as exc:
+            code = _status(exc)
+            meter.tool("호출 실패 · "+str(code or type(exc).__name__))
+            name = type(exc).__name__
+            log.warning("LLM task=%s model=%s attempt=%d/%d status=%s type=%s elapsed=%.2fs",
+                        task, model, attempt, limit, code, name, time.monotonic()-start)
+            if attempt < limit:
+                if (provider == "gemini" and structured and code == 400
+                        and "schema" in str(exc).lower()):
+                    structured = False
+                    continue
+                if code in (500, 502, 503, 504):
+                    time.sleep(1)
+                    continue
+            reason = {
+                429: "호출 한도 초과. 할당량을 확인하거나 잠시 후 다시 시도하세요.",
+                401: "API 키를 확인하세요.", 403: "모델 접근 권한을 확인하세요.",
+                404: "모델 이름을 확인하세요.",
+            }.get(code, "모델 호출 실패. 네트워크와 서비스 상태를 확인하세요.")
+            if isinstance(exc, TimeoutError) or "timeout" in name.lower():
+                reason = f"응답 시간 초과. 요청 제한 {config.LLM_TIMEOUT_SECONDS:g}초."
+            raise LLMError(f"{task} · {model} · {code or name} · {reason}") from None
+
+        total_tokens += tokens or 0
+        try:
+            data = schema.model_validate(_extract_json(text)).model_dump()
+        except (ValidationError, json.JSONDecodeError) as exc:
+            log.warning("LLM task=%s model=%s attempt=%d/%d status=invalid_json type=%s elapsed=%.2fs",
+                        task, model, attempt, limit, type(exc).__name__, time.monotonic() - start)
+            if attempt == limit:
+                raise LLMError(f"{task} · {model} · JSON 형식 검증 실패 ({attempt}회)") from None
+            cur_prompt = prompt + "\n\n[이전 응답 형식 오류] 필수 필드와 타입을 확인하고 스키마에 맞는 JSON만 출력하세요."
+            continue
+        log.info("LLM task=%s model=%s attempt=%d/%d status=ok elapsed=%.2fs",
+                 task, model, attempt, limit, time.monotonic() - start)
+        # A local write error must not trigger another paid generation.
+        try:
+            _cache_put(key, provider, model, task, prompt, data)
+        except Exception as exc:
+            log.warning("LLM task=%s model=%s attempt=%d/%d status=cache_write type=%s elapsed=%.2fs",
+                        task, model, attempt, limit, type(exc).__name__, time.monotonic() - start)
+            raise
+        return LLMResult(data, False, provider, model, total_tokens, attempt)
 
 
 def schema_hint(schema: type[BaseModel]) -> str:

@@ -78,20 +78,22 @@ def summarize(pred: pd.DataFrame) -> pd.DataFrame:
     for name, g in groups:
         total = len(g)
         made = g[g["pred"] != 0]
+        # 모멘텀 비교가 불가능한 행은 세 모델의 적중률에서 동일하게 제외한다.
+        predicted = len(made)
+        made = made[made["momentum"].notna() & (made["momentum"] != 0)]
         k = int((made["pred"] == made["actual_sign"]).sum())
         lo, hi = wilson(k, len(made))
-        up_k = int((g["actual_sign"] == 1).sum())
-        mom = g[g["momentum"].notna() & (g["momentum"] != 0)]
-        mom_k = int((np.sign(mom["momentum"]) == mom["actual_sign"]).sum())
+        up_k = int((made["actual_sign"] == 1).sum())
+        mom_k = int((np.sign(made["momentum"]) == made["actual_sign"]).sum())
         follow = (made["pred"] * made["actual"]).mean() if len(made) else np.nan
         out.append({
             "구분": name, "사건 수": total,
-            "예측 수": len(made), "커버리지": len(made) / total if total else np.nan,
+            "예측 수": predicted, "비교 수": len(made), "커버리지": predicted / total if total else np.nan,
             "MARKET LENS 적중률": k / len(made) if len(made) else np.nan,
             "95% CI 하한": lo, "95% CI 상한": hi,
             "신호 따를 때 평균 CAR5": follow,
-            "기준: 항상 상승": up_k / total if total else np.nan,
-            "기준: 모멘텀": mom_k / len(mom) if len(mom) else np.nan,
+            "기준: 항상 상승": up_k / len(made) if len(made) else np.nan,
+            "기준: 모멘텀": mom_k / len(made) if len(made) else np.nan,
             "기준: 무작위": 0.5,
         })
     return pd.DataFrame(out)

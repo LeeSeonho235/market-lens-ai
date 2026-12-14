@@ -6,6 +6,7 @@ from src.agents.common import TYPE_KO, attrs_ko, dumps, load_prompt
 from src.agents.facts import FactRegistry
 from src.agents.schemas import Forecast
 from src.agents.state import trace_event
+from src.llm.usage import tool
 from src.llm.client import complete_json, schema_hint
 
 NODE = "forecast_agent"
@@ -79,6 +80,7 @@ def _mock(state: dict) -> dict:
 
 def run(state: dict) -> dict:
     retries = dict(state.get("retries") or {"forecast": 0, "search": 0})
+    tool("Fact ID · 조건부 전망")
     prompt = build_prompt(state)
     res = complete_json("forecast", load_prompt("forecast"), prompt, Forecast, mode=state.get("mode", "live"),
                         mock_fn=lambda: _mock(state))

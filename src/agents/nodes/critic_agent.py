@@ -11,6 +11,7 @@ from src.agents.common import dumps, load_prompt
 from src.agents.facts import FactRegistry
 from src.agents.schemas import CounterCase
 from src.agents.state import trace_event
+from src.llm.usage import tool
 from src.llm.client import complete_json, schema_hint
 
 NODE = "critic_agent"
@@ -68,6 +69,7 @@ def run(state: dict) -> dict:
         "overlap_share": st.get("overlap_share", 0), "overlap_fact": st.get("overlap_fact"),
         "counterexample_ids": [c["event_id"] for c in state.get("counterexamples") or []],
     }
+    tool("C1~C9 · 근거와 표본 검사")
     sample_issues = check_sample(n, st.get("future_leak", []))
     fc_issues = check_forecast(fc, ctx)
     cc, llm_meta = _counter_case(state)
@@ -85,20 +87,23 @@ def run(state: dict) -> dict:
     elif fc_issues and can_revise:
         verdict = "revise_forecast"
         retries["forecast"] = retries.get("forecast", 0) + 1
+    elif codes:
+        verdict = "withheld"
+        update["status"] = "withheld"
     else:
         verdict = "pass"
     issues = sample_issues + fc_issues
-    unresolved = issues if verdict == "pass" else []
+    unresolved = issues if verdict == "withheld" else []
 
     names = ", ".join(f"{i['code']}({CHECK_NAMES.get(i['code'], '')})" for i in issues) or "위반 없음"
     verdict_ko = {"expand_search": "검색 범위 확장 요청", "revise_forecast": "전망 재작성 요청",
-                  "pass": "통과" if not issues else "한도 도달 → 남은 문제를 보고서에 표시"}[verdict]
+                  "pass": "통과", "withheld": "한도 도달 → 전망과 보고서 저장 보류"}[verdict]
     badges = [i["code"] for i in issues]
     msg = f"체크 결과: {names} → {verdict_ko}"
     update.update({
         "critique": {"verdict": verdict, "issues": issues, "counter_case": cc},
         "retries": retries, "unresolved": unresolved,
-        "trace": [trace_event(NODE, "retry" if verdict != "pass" else "done", msg, badges=badges,
+        "trace": [trace_event(NODE, "stop" if unresolved else "done" if verdict == "pass" else "retry", msg, badges=badges,
                               verdict=verdict, issues=issues, llm=llm_meta)],
     })
     return update

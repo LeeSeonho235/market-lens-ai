@@ -105,6 +105,22 @@ INCLUDE_UNVERIFIED_EXPORT = _env_bool("INCLUDE_UNVERIFIED_EXPORT", False)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()  # gemini | openai | mock
 LLM_MODEL = os.getenv("LLM_MODEL", "").strip()
 LLM_TEMPERATURE = 0.2
+
+OFFLINE_DEMO = LLM_PROVIDER == "mock" and bool(os.getenv("MARKET_LENS_OFFLINE_DB"))
+if OFFLINE_DEMO:
+    DB_PATH = Path(os.environ["MARKET_LENS_OFFLINE_DB"])
+
+
+
+def _timeout_seconds() -> float:
+    try:
+        value = float(os.getenv("LLM_TIMEOUT_SECONDS", "12"))
+    except ValueError:
+        return 12.0
+    return value if 0.1 <= value <= 300 else 12.0
+
+
+LLM_TIMEOUT_SECONDS = _timeout_seconds()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 ALPHAVANTAGE_API_KEY = os.getenv("ALPHAVANTAGE_API_KEY", "").strip()

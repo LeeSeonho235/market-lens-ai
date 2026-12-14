@@ -12,6 +12,7 @@ from src.agents.schemas import NewsAnalysis
 from src.agents.state import trace_event
 from src.analysis.datastore import get_store
 from src.data.calendar import align_t0
+from src.llm.usage import tool
 from src.llm.client import complete_json, schema_hint
 
 NODE = "news_agent"
@@ -65,13 +66,13 @@ def _match_db_event(store, event_type: str, ticker: str, date_s: str | None) -> 
         ev = ev[ev["ticker"] == ticker]
     if ev.empty:
         return None
-    dd = (pd.to_datetime(ev["announced_date"]) - pd.Timestamp(date_s)).abs().dt.days
-    ev = ev.assign(_dd=dd.values).sort_values("_dd")
-    best = ev.iloc[0]
-    return best if best["_dd"] <= 3 else None
+    # 전후 기사를 실제 발표로 오인하지 않도록 같은 발표일의 유일한 사건만 쓴다.
+    same_day = ev[ev["announced_date"] == date_s]
+    return same_day.iloc[0] if len(same_day) == 1 else None
 
 
 def run(state: dict) -> dict:
+    tool("기사 입력")
     items = state.get("input_news") or []
     ticker = state.get("target_ticker") or ""
     if not items:
@@ -93,15 +94,25 @@ def run(state: dict) -> dict:
     et = na["event_type"]
     llm_meta = {"cached": res.cached, "tokens": res.tokens, "model": res.model}
 
+    scenario = state.get("scenario", "")
+    from_brief = scenario.startswith("briefing/")
+    if from_brief and (et != scenario.split("/", 1)[1] or (et == "earnings" and ticker not in tickers)):
+        return {"news_analysis": na, "sources": sources, "status": "withheld",
+                "trace": [trace_event(NODE, "stop", "브리핑 사건과 금융 분류 또는 실적 발표 기업이 일치하지 않습니다.", llm=llm_meta)]}
     if et == "out_of_scope" or not ticker:
         msg = "현재 분석 범위(실적 발표·FOMC·반도체 수출 규제) 밖의 뉴스입니다." if et == "out_of_scope" \
             else "분석할 종목을 정하지 못했습니다."
         return {"news_analysis": na, "sources": sources, "status": "out_of_scope",
                 "trace": [trace_event(NODE, "stop", msg, llm=llm_meta)]}
 
+    tool("시장 DB · 발표일 대조")
     store = get_store()
     date_s = _query_date(state)
     match = _match_db_event(store, et, ticker, date_s)
+    if from_brief and match is not None and et == "export_control":
+        # 같은 날 여러 규제가 있을 수 있다. 다른 기사에 DB의 속성을 덧씌우지 않는다.
+        if not match["source_url"] or match["source_url"] != items[0].get("url"):
+            match = None
     if match is not None:
         q = {"event_type": et, "ticker": ticker, "attrs": match["attrs"], "t0": match["t0"],
              "description": match["description"], "event_id": match["event_id"], "title": match["title"],
@@ -121,6 +132,11 @@ def run(state: dict) -> dict:
              "title": items[0]["title"], "announced_date": date_s or "", "session": "unknown",
              "time_known": 0, "source_url": items[0].get("url", ""), "from_db": False}
         how = "사건 DB에 없음 → 기사 날짜·LLM 분류 속성 사용"
+    if from_brief:
+        from src.analysis.similarity import PRIMARY
+        if q["attrs"].get(PRIMARY[et]) in (None, "", "unknown"):
+            return {"news_analysis": na, "sources": sources, "status": "withheld",
+                    "trace": [trace_event(NODE, "stop", "발표의 방향 또는 실적 비교 근거가 부족합니다.", llm=llm_meta)]}
     msg = (f"{TYPE_KO[et]} · {ticker} · T0 {q['t0']} · {attrs_ko(et, q['attrs'])}. {how}")
     return {"news_analysis": na, "sources": sources, "query_event": q, "status": "ok",
             "trace": [trace_event(NODE, "done", msg, llm=llm_meta)]}

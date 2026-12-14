@@ -19,10 +19,14 @@ body { background:var(--bg); color:var(--text); font-family: -apple-system, "App
   max-width: 1040px; margin: 0 auto; padding: 28px 22px 60px; }
 h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 26px 0 10px; padding-top: 6px; border-top: 1px solid var(--line); }
 .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+table.ml-t {display:block;overflow-x:auto}
+@media(max-width:750px){.grid2,.ml-kpis{grid-template-columns:minmax(0,1fr)} body{padding:16px;overflow-wrap:anywhere} }
 @media print { .nav { display:none; } h2 { break-after: avoid; } }
 </style></head><body>
 <div class="ml-sub">MARKET LENS AI · 생성 {{ generated }} · 데이터 기준일 {{ data_date }}{% if synthetic %} · <b style="color:#dc2626">합성 데이터(실제 시장 아님)</b>{% endif %}</div>
+{% if mock %}<div class="banner amber">모의 LLM 시연 · 실제 모델 응답이 아닙니다.</div>{% endif %}
 <h1>{{ query_line }}</h1>
+<div class="ml-sub">CAR은 종목과 SPY의 일별 수익률 차이 합입니다. 주가 자체의 변동률과 구분하세요.</div>
 <div class="nav">{% for a, t in nav %}<a href="#{{ a }}">{{ t }}</a>{% endfor %}</div>
 
 <h2 id="s1">1. 한 줄 요약</h2>
@@ -87,7 +91,7 @@ def limitations(state: dict) -> list[str]:
         out.append("FOMC는 시장 전체가 움직이는 사건이라 SPY 대비 초과수익률에는 종목의 시장 민감도(베타)가 섞입니다. "
                    "SPY 원수익률을 함께 보세요.")
     if q["event_type"] == "export_control":
-        out.append("수출 규제 과거 사례는 수가 적고, 1차 출처로 확인된 사건만 사용했습니다.")
+        out.append("수출 규제 과거 사례는 수가 적고, 공식 자료와 2차 보도가 섞여 있습니다.")
     out.append("가격은 수정종가 일봉 기준이며 거래비용·장중 변동은 반영하지 않습니다.")
     return out
 
@@ -113,7 +117,7 @@ def render(state: dict, palette: str = "us") -> str:
     except Exception:
         data_date = ""
     return TEMPLATE.render(
-        style=css(palette, light=True), q=q, query_line=C.query_line(q), nav=NAV,
+        style=css(palette, light=True), mock=config.LLM_PROVIDER=="mock", q=q, query_line=C.query_line(q), nav=NAV,
         generated=datetime.now().strftime("%Y-%m-%d %H:%M"), data_date=data_date, synthetic=config.IS_SYNTHETIC,
         headline=C.render_refs(rep.get("headline", ""), facts, sources),
         summary=C.render_refs(rep.get("summary", ""), facts, sources),

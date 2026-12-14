@@ -31,16 +31,18 @@ def get(url: str, *, params: dict | None = None, headers: dict | None = None,
             r = requests.get(url, params=params, headers=headers, timeout=timeout)
             if r.status_code == 429:
                 wait = backoff * (2 ** i)
-                log.warning("429 Too Many Requests: %s (%.0fs 대기)", url, wait)
-                time.sleep(wait)
-                last = FetchError(f"429 from {url}")
+                if i + 1 < retries:
+                    log.warning("429 Too Many Requests (%.0fs 대기)", wait)
+                    time.sleep(wait)
+                last = "429"
                 continue
             r.raise_for_status()
             return r
         except requests.RequestException as e:  # 네트워크 오류
-            last = e
-            time.sleep(backoff * (2 ** i))
-    raise FetchError(f"요청 실패: {url} ({last})")
+            last = type(e).__name__
+            if i + 1 < retries:
+                time.sleep(backoff * (2 ** i))
+    raise FetchError(f"요청 실패 ({last})")
 
 
 def cached_json(name: str, fetch, refresh: bool = False):
