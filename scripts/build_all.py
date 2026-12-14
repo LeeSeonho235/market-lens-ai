@@ -72,8 +72,6 @@ def main() -> int:
                 filings, av = synthetic.make_earnings(cal.index)
             else:
                 from src.data import alphavantage, edgar
-                filings = pd.concat([edgar.earnings_filings(t, refresh=args.refresh)
-                                     for t in config.TICKERS], ignore_index=True)
                 av_parts = []
                 for t in config.TICKERS:
                     try:
@@ -81,6 +79,14 @@ def main() -> int:
                     except Exception as e:
                         log.warning("Alpha Vantage EARNINGS %s 실패(서프라이즈 없이 진행): %s", t, e)
                 av = pd.concat(av_parts, ignore_index=True) if av_parts else pd.DataFrame()
+                try:
+                    filings = pd.concat([edgar.earnings_filings(t, refresh=args.refresh)
+                                         for t in config.TICKERS], ignore_index=True)
+                except Exception as e:
+                    log.warning("EDGAR 실패 → Alpha Vantage 발표일로 대체: %s", e)
+                    filings = alphavantage.filings_from_earnings(av, since=str(cal.index[0].date()))
+                    if filings.empty:
+                        raise
             er_rows = eb.build_earnings(filings, av, cal)
             rows += er_rows
             log.info("실적 사건: %d건", len(er_rows))
