@@ -68,7 +68,7 @@ def build_earnings(filings: pd.DataFrame, av: pd.DataFrame, cal: TradingCalendar
             attrs_json=json.dumps(attrs, ensure_ascii=False),
             title=f"{config.COMPANY_NAMES[f['ticker']]} 실적 발표 (EPS 서프라이즈 {sp_txt})",
             description=f"{f['ticker']} earnings EPS surprise {attrs['surprise_class']} {sp_txt}",
-            source_name="SEC EDGAR 8-K", source_url=f["source_url"], verified=1,
+            source_name=f.get("source_name") or "SEC EDGAR 8-K", source_url=f["source_url"], verified=1,
         ))
     return rows
 

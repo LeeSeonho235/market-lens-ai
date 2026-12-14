@@ -42,6 +42,25 @@ def earnings(ticker: str, refresh: bool = False) -> pd.DataFrame:
     return q
 
 
+_REPORT_TIME = {"pre-market": "08:00", "post-market": "16:30"}
+
+
+def filings_from_earnings(av: pd.DataFrame, since: str = "2015-01-01") -> pd.DataFrame:
+    """EDGAR를 못 쓸 때: EARNINGS의 reportedDate·reportTime으로 발표 목록을 만든다.
+    reportTime이 없으면 시각 미상(날짜만)으로 둔다."""
+    cols = ["ticker", "announced_date", "announced_time_et", "accessionNumber", "source_url", "source_name"]
+    if av is None or av.empty or "reportedDate" not in av:
+        return pd.DataFrame(columns=cols)
+    df = av[pd.to_datetime(av["reportedDate"], errors="coerce") >= pd.Timestamp(since)].copy()
+    rt = df["reportTime"] if "reportTime" in df else pd.Series("", index=df.index)
+    df["announced_date"] = pd.to_datetime(df["reportedDate"]).dt.strftime("%Y-%m-%d")
+    df["announced_time_et"] = rt.fillna("").map(lambda s: _REPORT_TIME.get(str(s).strip().lower(), ""))
+    df["accessionNumber"] = ""
+    df["source_url"] = "https://www.alphavantage.co/documentation/#earnings"
+    df["source_name"] = "Alpha Vantage EARNINGS"
+    return df[cols].drop_duplicates(["ticker", "announced_date"]).reset_index(drop=True)
+
+
 def news_sentiment(ticker: str, time_from: str, limit: int = 50) -> list[dict]:
     """time_from: YYYYMMDDTHHMM. 호출 1회를 쓴다(캐시하지 않음 → 호출 측에서 news 테이블에 저장)."""
     data = _call({"function": "NEWS_SENTIMENT", "tickers": ticker,
