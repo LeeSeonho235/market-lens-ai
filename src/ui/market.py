@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -21,7 +22,7 @@ from src.report import charts
 from src.report.render import limitations
 from src.report.render import render as render_report
 from src.ui import components as C
-from src.ui.dashboard import metrics
+from src.ui.dashboard import metrics, navigate
 
 
 def md(html):
@@ -29,15 +30,17 @@ def md(html):
 
 
 def controls(mode, store):
-    st.caption(
-        "라이브 분석에는 공개 기사만 입력하세요. 기사와 종목이 모델로 전달됩니다."
-    )
+    demo = mode == "demo"
+    if demo:
+        st.caption("데모에서는 저장해 둔 6개 사례를 볼 수 있습니다. 직접 입력은 라이브 모드에서 가능합니다.")
+    else:
+        st.caption("공개 기사만 입력해 주세요. 분석할 기사와 종목을 AI에 보내며 이용료가 발생할 수 있습니다.")
     scs = SC.load()
-    labels = [s["label"].translate(str.maketrans("①②③④⑤⑥", "123456")) for s in scs] + [
-        "직접 입력 / 최근 뉴스에서 선택"
-    ]
+    labels = [s["label"] for s in scs]
+    if not demo:
+        labels.append("직접 입력 / 최근 뉴스에서 선택")
     pick = st.selectbox("시나리오", labels, index=0)
-    custom = pick == labels[-1]
+    custom = not demo and pick == labels[-1]
     sc = None if custom else scs[labels.index(pick)]
 
     news_items, ticker, t0_hint = [], config.TICKERS[0], None
@@ -50,10 +53,11 @@ def controls(mode, store):
             title = st.text_input("기사 제목", max_chars=350)
             summary = st.text_area("요약(선택)", height=90, max_chars=800)
             url = st.text_input("URL(선택)", max_chars=600)
-            d = st.date_input("발표일", value=date.today(), max_value=date.today())
+            today = datetime.now(ZoneInfo("America/New_York")).date()
+            d = st.date_input("발표일 · 미국 동부 기준", value=today, max_value=today)
             if url and not safe_url(url):
                 st.warning("공개 HTTP(S) 원문 주소를 입력하세요.")
-            elif title:
+            elif title.strip():
                 news_items = [
                     {
                         "title": title,
@@ -103,19 +107,17 @@ def controls(mode, store):
         ticker = sc["ticker"]
         inject_default = bool(sc.get("inject_error"))
 
-    inject = st.checkbox(
-        "검증 시연: 전망에 잘못된 수치 주입",
-        value=inject_default,
-        help="전망 에이전트 1차 출력에 원시 숫자 문장을 끼워 넣어 검증 에이전트가 잡는지 보여줍니다.",
-    )
-    pacing = st.checkbox(
-        "발표용: 단계별로 천천히 표시",
-        value=False,
-        help="노드 사이에 0.6초씩 멈춥니다(계산 결과는 같음).",
-    )
-    palette = (
-        "kr" if st.checkbox("한국식 색상(상승 빨강·하락 파랑)", value=False) else "us"
-    )
+    # 데모에 없는 조합으로 전환하면 저장된 응답이 없어 실패한다.
+    inject = inject_default
+    with st.expander("시연 속도와 색상" if demo else "시연과 색상 설정"):
+        if not demo:
+            inject = st.checkbox(
+                "검증 시연용으로 잘못된 수치 넣기",
+                value=inject_default, key="inject_" + (sc["id"] if sc else "custom"),
+                help="첫 전망에 근거 없는 문장을 넣어 스스로 수정하는 과정을 보여 줍니다.",
+            )
+        pacing = st.checkbox("처리 단계를 천천히 보여주기", value=False)
+        palette = "kr" if st.checkbox("한국식 색상(상승 빨강·하락 파랑)") else "us"
     run_clicked = st.button(
         "분석 실행", type="primary", disabled=store is None, width="stretch"
     )
@@ -144,224 +146,151 @@ def controls(mode, store):
     return inp, palette
 
 
-def show(store, mode, palette, res):
-    prov, model = provider_and_model()
-    if store is not None:
-        tk = (res or {}).get("target_ticker") or config.TICKERS[0]
-        px = store.wide[tk].dropna()
-        if len(px) > 1:
-            md(
-                C.ticker_header(
-                    tk,
-                    float(px.iloc[-1]),
-                    float(px.iloc[-1] / px.iloc[-2] - 1),
-                    px.index[-1].strftime("%Y-%m-%d"),
-                )
-            )
-    st.caption(
-        "위 등락률은 최근 거래일의 수정종가 기준입니다. CAR은 종목과 SPY의 일별 수익률 차이 합입니다."
+def _download(res, palette):
+    q = res["query_event"]
+    rkey = f"report_html_{res['run_id']}_{palette}"
+    if st.session_state.get("latest_html_key") != rkey:
+        st.session_state["latest_html"] = render_report(res, palette=palette).encode("utf-8")
+        st.session_state["latest_html_key"] = rkey
+    st.download_button(
+        "HTML 보고서 다운로드", st.session_state["latest_html"], on_click="ignore",
+        file_name=f"market_lens_{q['ticker']}_{q['t0']}.html", mime="text/html",
+        type="primary",
     )
+
+
+def _record():
+    st.button("에이전트 기록 보기", on_click=navigate, args=("에이전트 모니터",))
+
+
+def show(store, mode, palette, res):
     if not res:
-        if (
-            mode == "demo"
-            and store is not None
-            and not db.query_one(
-                "SELECT 1 FROM llm_cache WHERE provider=? AND model=?", (prov, model)
-            )
+        prov, model = provider_and_model()
+        if mode == "demo" and store is not None and not db.query_one(
+            "SELECT 1 FROM llm_cache WHERE provider=? AND model=?", (prov, model)
         ):
             st.info(
-                "현재 모델의 캐시가 없습니다. 테크 브리핑 탭은 바로 사용할 수 있습니다. "
-                "금융 분석까지 키 없이 보려면 터미널에서 `python scripts/offline_demo.py`를 실행하세요."
+                "이 모델에는 저장된 시연 결과가 없습니다. 키 없이 보려면 run.bat 또는 "
+                "run.command로 시작하세요. 터미널에서는 python scripts/offline_demo.py를 실행하세요."
             )
-        md(
-            '<div class="ml-card"><div class="ml-h">시작하기</div>'
-            '<div class="ml-li">위에서 시나리오를 고르고 <b>분석 실행</b>을 누르세요. '
-            "5개 에이전트(뉴스 → 과거 사건 → 전망 → 검증 → 보고서)가 순서대로 실행되고, "
-            "검증에 걸리면 스스로 재작성·재검색합니다.</div>"
-            '<div class="ml-li">• 모든 수치는 코드가 계산하고, LLM은 숫자를 <b>[F3]</b> 같은 Fact ID로만 인용합니다.</div>'
-            '<div class="ml-li">• 질의 시점 이후 사건은 유사 사례로 쓰지 않습니다(미래 정보 차단).</div></div>'
-        )
-    elif res.get("status") == "error":
-        st.error(res.get("error", "알 수 없는 오류"))
-        if "CacheMiss" in res.get("error", "") or "데모 캐시" in res.get("error", ""):
-            st.info(
-                "데모 캐시가 없습니다. 라이브 모드로 한 번 실행하거나 `python scripts/build_demo_cache.py`를 실행하세요."
-            )
-        md(C.timeline(res.get("trace", [])))
-    elif res.get("status") == "withheld":
-        st.warning(
-            "근거가 부족하거나 검증이 끝나지 않아 전망 발행과 저장을 보류했습니다."
-        )
-        md(C.issues_box(res.get("unresolved") or []))
-        if res.get("stats"):
-            md(C.base_rate_table(res["stats"], palette))
-            md(C.similar_table(res.get("similar") or [], palette))
-        md(C.timeline(res.get("trace", [])))
-    elif res.get("status") == "out_of_scope":
-        st.warning("현재 분석 범위(실적 발표·FOMC·반도체 수출 규제) 밖의 뉴스입니다.")
-        md(C.timeline(res.get("trace", [])))
-    else:
-        pal = st.session_state.get("palette", palette)
-        facts, sources = res["facts"], res.get("sources") or {}
-        fc, stt, q = res["forecast"], res["stats"], res["query_event"]
-        na = res.get("news_analysis") or {}
-        cc = (res.get("critique") or {}).get("counter_case") or {}
-        rep = res.get("report") or {}
-        main, side = st.columns([2.2, 1], gap="medium")
-        with main:
-            md(
-                '<div class="nav">'
-                + "".join(
-                    f'<a href="#{a}">{t}</a>'
-                    for a, t in [
-                        ("r-sum", "요약"),
-                        ("r-base", "기저율"),
-                        ("r-sim", "유사 사건"),
-                        ("r-fac", "요인"),
-                        ("r-sc", "시나리오"),
-                        ("r-dev", "반대 근거"),
-                        ("r-lim", "한계"),
-                        ("r-facts", "계산 근거"),
-                    ]
-                )
-                + "</div>"
-            )
-            md(
-                f'<div id="r-sum" class="ml-card"><div class="ml-sub">{C.query_line(q)}</div>'
-                f'<div style="font-size:18px;font-weight:700;margin:6px 0">{C.render_refs(rep.get("headline", ""), facts, sources)}</div>'
-                f'<div class="ml-li">{C.render_refs(rep.get("summary", ""), facts, sources)}</div></div>'
-            )
-            md(C.kpi_cards(fc, stt))
-            md(C.issues_box(res.get("unresolved") or []))
+        md('<div class="ml-card"><div class="ml-h">결과를 읽는 법</div>'
+           '<div class="ml-li">비슷한 사건이 있었을 때 이 종목이 미국 시장보다 얼마나 잘했는지 비교합니다. '
+           '과거 사례 수와 전망이 틀릴 수 있는 이유도 함께 보여드립니다.</div></div>')
+        return
+    if res.get("status") != "ok" or not res.get("report"):
+        trace = res.get("trace", [])
+        reason = trace[-1].get("message") if trace else ""
+        if res.get("status") == "error":
+            error = res.get("error") or "분석에 실패했습니다. 설정과 입력을 확인하세요."
+            if "CacheMiss" in error or "데모 캐시" in error:
+                st.error("이 분석의 저장 결과가 없습니다. run.bat 또는 run.command로 시연을 시작하세요.")
+            else:
+                st.error(error.split(" · ", 2)[-1] if error.count(" · ") >= 2 else error)
+        elif res.get("status") == "out_of_scope":
+            st.warning("실적 발표, 미국 기준금리 결정, 반도체 수출 규제만 분석할 수 있습니다.")
+        else:
+            st.warning(reason or "근거가 부족해 전망을 저장하지 않았습니다.")
+            if res.get("unresolved"):
+                md(C.issues_box(res["unresolved"]))
+            if res.get("stats"):
+                with st.expander("확인한 과거 사례"):
+                    md(C.base_rate_table(res["stats"], palette))
+                    md(C.similar_table(res.get("similar") or [], palette))
+        _record()
+        return
 
-            md(
-                '<div id="r-base" class="ml-h">기저율 — 과거 유사 사건의 SPY 대비 누적 초과수익률</div>'
-            )
-            md(C.base_rate_table(stt, pal))
+    facts, sources = res["facts"], res.get("sources") or {}
+    fc, stats, q = res["forecast"], res["stats"], res["query_event"]
+    news = res.get("news_analysis") or {}
+    counter = (res.get("critique") or {}).get("counter_case") or {}
+    report = res["report"]
+
+    if report.get("saved") is False:
+        st.warning("전망 기록을 저장하지 못했습니다. 필요한 경우 아래에서 보고서를 내려받으세요.")
+
+    def refs(text):
+        return C.render_refs(text, facts, sources)
+
+    def factors(title, rows):
+        return (f'<div class="ml-card"><div class="ml-h">{title}</div>'
+                f'{C.factor_list(rows, facts, sources)}</div>')
+
+    md(f'<div class="ml-card result-head"><div class="ml-sub">{C.query_line(q)}</div>'
+       f'<h2>{refs(report.get("headline", ""))}</h2>'
+       f'<div class="ml-li">{refs(report.get("summary", ""))}</div></div>')
+    md(C.kpi_cards(fc, stats))
+    if stats.get("level", 0) >= 3:
+        st.warning("같은 방향의 과거 사례가 부족해 반대 방향의 사건도 포함했습니다. 통계는 참고용입니다.")
+    st.caption("시장 대비 성과(CAR)는 종목과 미국 시장(SPY)의 하루 수익률 차이를 더한 값입니다. 주가가 올라도 시장보다 적게 오르면 음수가 됩니다.")
+    with st.container(horizontal=True):
+        _download(res, palette)
+        _record()
+    left, right = st.columns([1.1, 1], gap="medium")
+    with left:
+        md('<div class="ml-h">어떤 일이 있었나요?</div>'
+           f'<div class="ml-li">{C.esc(news.get("summary_ko", ""))}</div>'
+           + "".join(f'<div class="ml-li">• {C.esc(k)}</div>' for k in news.get("key_points", [])))
+        md('<div class="ml-h">전망이 빗나갈 수 있는 이유</div>'
+           + C.factor_list((counter.get("arguments") or [])[:2], facts, sources))
+    with right:
+        st.plotly_chart(charts.mean_bars(stats, palette=palette), config={"displayModeBar": False})
+
+    with st.expander("비슷한 사건과 기간별 성과"):
+        st.caption(C.level_note(stats))
+        md(C.base_rate_table(stats, palette))
+        if q["event_type"] == "fomc":
             mk = next((f for f in facts.values() if f["key"] == "mkt5"), None)
-            if q["event_type"] == "fomc" and mk:
-                md(
-                    f'<div class="ml-sub" style="margin-top:6px">참고: {C.esc(mk["label"])} {C.esc(mk["display"])} '
-                    f"— FOMC는 시장 전체 사건이라 초과수익률에 베타 효과가 섞입니다.</div>"
-                )
-            c1, c2 = st.columns([1, 1.6])
-            with c1:
-                st.plotly_chart(
-                    charts.mean_bars(stt, palette=pal), config={"displayModeBar": False}
-                )
-            with c2:
-                st.plotly_chart(
-                    charts.car_path(
-                        res.get("similar") or [], res.get("actual_outcome"), palette=pal
-                    ),
-                    config={"displayModeBar": False},
-                )
+            if mk:
+                st.caption(f"같은 기간 시장 자체의 평균 수익률은 {mk['display']}입니다. 금리 발표는 시장 전체에 영향을 줍니다.")
+        st.plotly_chart(charts.car_path(res.get("similar") or [], res.get("actual_outcome"), palette=palette),
+                        config={"displayModeBar": False})
+        md(C.similar_table(res.get("similar") or [], palette))
+        act = res.get("actual_outcome") or {}
+        if act:
+            cells = "　".join(
+                f"{k}거래일 <b>{C.fmt_pct(act.get(f'car{k}'))}</b>" for k in config.HORIZONS
+            )
+            md(f'<div class="ml-h">발표 후 실제 성과</div><div class="ml-li">{cells}</div>'
+               f'<div class="ml-sub">{C.esc(act.get("available_through", ""))}까지 · 전망을 만들 때 제외한 수치입니다.</div>')
 
-            md(
-                f'<div id="r-sim" class="ml-h">과거 유사 사건 · {C.esc(C.level_note(stt))}</div>'
-            )
-            md(C.similar_table(res.get("similar") or [], pal))
+    with st.expander("전망의 근거와 반대 의견"):
+        md(f'<div class="ml-li">{refs(fc.get("base_rate_text", ""))}</div>'
+           f'<div class="ml-li">{refs((fc.get("lean_reason") or {}).get("text", ""))}</div>')
+        up, down = st.columns(2)
+        with up:
+            md(factors("시장을 앞설 가능성", fc.get("bull_factors")))
+        with down:
+            md(factors("시장을 밑돌 위험", fc.get("bear_factors")))
+        md('<div class="ml-h">상황이 달라진다면</div>'
+           + C.scenario_cards(fc.get("scenarios"), facts, sources, len(sources)))
+        md(factors("반대 의견", counter.get("arguments")))
+        md(factors("과거와 달라진 시장 환경", counter.get("regime_differences")))
+        examples = res.get("counterexamples") or []
+        if examples:
+            md('<div class="ml-sub">평균과 반대로 움직인 사례　'
+               + C.esc(", ".join(f"{c['t0']} {c['label']}" for c in examples)) + "</div>")
+        for line in limitations(res):
+            md(f'<div class="ml-li">• {C.esc(line)}</div>')
 
-            md('<div id="r-fac"></div>')
-            f1, f2 = st.columns(2)
-            with f1:
-                md(
-                    f'<div class="ml-card"><div class="ml-h">상승 요인</div>{C.factor_list(fc.get("bull_factors"), facts, sources)}</div>'
-                )
-            with f2:
-                md(
-                    f'<div class="ml-card"><div class="ml-h">하락 요인</div>{C.factor_list(fc.get("bear_factors"), facts, sources)}</div>'
-                )
-            md(
-                f'<div class="ml-li"><b>기저율:</b> {C.render_refs(fc.get("base_rate_text", ""), facts, sources)}</div>'
-                f'<div class="ml-li"><b>방향 판단 근거:</b> {C.render_refs((fc.get("lean_reason") or {}).get("text", ""), facts, sources)}</div>'
-            )
-
-            md(
-                '<div id="r-sc" class="ml-h" style="margin-top:14px">조건부 시나리오</div>'
-            )
-            md(C.scenario_cards(fc.get("scenarios"), facts, sources, len(sources)))
-
-            md(
-                '<div id="r-dev" class="ml-h" style="margin-top:14px">반대 근거 — 악마의 변호인</div>'
-            )
-            d1, d2 = st.columns(2)
-            with d1:
-                md(
-                    f'<div class="ml-card"><div class="ml-h">반대 논거</div>{C.factor_list(cc.get("arguments"), facts, sources)}</div>'
-                )
-            with d2:
-                md(
-                    f'<div class="ml-card"><div class="ml-h">과거와 지금의 환경 차이</div>{C.factor_list(cc.get("regime_differences"), facts, sources)}</div>'
-                )
-            cex = res.get("counterexamples") or []
-            if cex:
-                md(
-                    '<div class="ml-sub">반례: '
-                    + C.esc(", ".join(f"{c['t0']} {c['label']}" for c in cex))
-                    + "</div>"
-                )
-
-            md(
-                '<div id="r-lim" class="ml-h" style="margin-top:14px">불확실성과 한계</div>'
-            )
-            for l in limitations(res):
-                md(f'<div class="ml-li">• {C.esc(l)}</div>')
-            act = res.get("actual_outcome") or {}
-            if act:
-                cells = " · ".join(
-                    f"CAR{k} <b>{C.fmt_pct(act.get(f'car{k}'))}</b>"
-                    for k in config.HORIZONS
-                )
-                md(
-                    f'<div class="ml-card"><div class="ml-h">사후 확인 — 이번 사건의 실제 반응 (전망 에이전트에게는 보여주지 않은 값)</div>'
-                    f'<div class="ml-li">{cells} <span class="ml-sub">가격 데이터 {C.esc(act.get("available_through", ""))}까지</span></div></div>'
-                )
-
-            with st.expander(
-                "계산 근거 — Fact 표 (보고서의 모든 숫자)", expanded=False
-            ):
-                md(f'<div id="r-facts"></div>{C.facts_table(facts)}')
-            with st.expander("전망 원문(JSON)과 재작성 이력"):
-                for i, h in enumerate(res.get("forecast_history") or [], start=1):
-                    st.caption(f"{i}차 전망")
-                    st.json(h, expanded=False)
-            rkey = f"report_html_{res.get('run_id')}_{pal}"
-            if st.session_state.get("latest_html_key") != rkey:
-                st.session_state["latest_html"] = render_report(
-                    res, palette=pal
-                ).encode("utf-8")
-                st.session_state["latest_html_key"] = rkey
-            st.download_button(
-                "HTML 보고서 다운로드",
-                st.session_state["latest_html"],
-                on_click="ignore",
-                file_name=f"market_lens_{q['ticker']}_{q['t0']}.html",
-                mime="text/html",
-            )
-            md(f'<div class="ml-disc">{C.esc(config.DISCLAIMER)}</div>')
-
-        with side:
-            md(
-                f'<div class="ml-card"><div class="ml-h">에이전트 진행 로그</div>{C.timeline(res.get("trace", []))}</div>'
-            )
-            kp = "".join(
-                f'<div class="ml-li">• {C.esc(k)}</div>'
-                for k in na.get("key_points", [])
-            )
-            md(
-                f'<div class="ml-card"><div class="ml-h">뉴스 한국어 요약</div><div class="ml-li">{C.esc(na.get("summary_ko", ""))}</div>{kp}</div>'
-            )
-            md(
-                f'<div class="ml-card"><div class="ml-h">출처 {len(sources)}개</div>{C.sources_panel(sources)}</div>'
-            )
+    with st.expander("기사 출처와 최근 종가"):
+        md(C.sources_panel(sources))
+        if store is not None and q["ticker"] in store.wide:
+            px = store.wide[q["ticker"]].dropna()
+            if len(px) > 1 and px.iloc[-2] != 0:
+                md(C.ticker_header(q["ticker"], float(px.iloc[-1]), float(px.iloc[-1] / px.iloc[-2] - 1),
+                                   px.index[-1].strftime("%Y-%m-%d")))
+                st.caption("가장 최근 거래일의 수정종가와 전일 대비 등락률입니다.")
+    # 브라우저의 기본 details 요소를 쓰면 F 번호를 눌러 해당 표 행으로 바로 이동할 수 있다.
+    md('<details class="fact-list"><summary>계산 근거 · F 번호로 찾기</summary>'
+       + C.facts_table(facts) + '</details>')
+    md(f'<div class="ml-disc">{C.esc(config.DISCLAIMER)}</div>')
 
 
 def explorer(store, palette):
     if store is None:
         st.info("데이터를 먼저 구축하세요.")
     else:
-        pal = st.session_state.get("palette", palette)
+        pal = palette
         e1, e2, e3 = st.columns(3)
         etype = e1.selectbox(
             "사건 유형",
@@ -401,7 +330,6 @@ def explorer(store, palette):
                 "t0": r["t0"],
                 "title": r["title"],
                 "badge": badge_value(r["event_type"], r["attrs"]),
-                "score": 1.0,
                 "car1": r["car1"],
                 "car5": r["car5"],
                 "car20": r["car20"],
@@ -412,9 +340,9 @@ def explorer(store, palette):
             }
             for _, r in er.sort_values("t0", ascending=False).iterrows()
         ]
-        st.caption(
-            f"{len(recs)}건 · 수출 규제는 1차·2차 출처 포함(INCLUDE_UNVERIFIED_EXPORT={config.INCLUDE_UNVERIFIED_EXPORT})"
-        )
+        st.caption(f"해당 사건 {len(recs)}건" + (
+            " · 수출 규제는 공식 발표와 관련 보도를 함께 사용합니다." if etype == "export_control" else ""
+        ))
         if recs:
             import plotly.graph_objects as go
 
@@ -450,33 +378,37 @@ def backtest():
     path = config.BACKTEST_CSV
     if not path.exists() and not config.IS_SYNTHETIC:
         path = config.ROOT / "docs" / "backtest_snapshot.csv"
-    if not path.exists() or "비교 수" not in pd.read_csv(path, nrows=0):
+    try:
+        bt = pd.read_csv(path)
+    except (OSError, ValueError, pd.errors.ParserError):
+        bt = pd.DataFrame()
+    if bt.empty or not {"구분", "비교 수", "사건 수", "예측 수", "커버리지", "MARKET LENS 적중률",
+                        "95% CI 하한", "95% CI 상한", "기준: 항상 상승", "기준: 모멘텀", "기준: 무작위"} <= set(bt.columns) or "전체" not in bt["구분"].values:
         st.info("python scripts/run_backtest.py 실행 후 결과를 확인하세요.")
         return
-    bt = pd.read_csv(path)
-    r = bt.iloc[0]
+    r = bt[bt["구분"] == "전체"].iloc[0]
     metrics(
         [
-            ("평가 가능", r["사건 수"]),
-            ("예측 표본", r["예측 수"]),
-            ("커버리지", f"{r['커버리지']:.1%}"),
+            ("검사한 사례", r["사건 수"]),
+            ("예측한 사례", r["예측 수"]),
+            ("예측한 비율", f"{r['커버리지']:.1%}"),
             ("방향 적중률", f"{r['MARKET LENS 적중률']:.1%}"),
-            ("95% 구간", f"{r['95% CI 하한']:.1%} ~ {r['95% CI 상한']:.1%}"),
+            ("95% 신뢰구간", f"{r['95% CI 하한']:.1%} ~ {r['95% CI 상한']:.1%}"),
         ]
     )
     left, right = st.columns([1.3, 1], gap="large")
     with left:
         st.plotly_chart(charts.backtest_bars(bt), config={"displayModeBar": False})
     with right:
-        st.markdown("#### 방향 예측의 한계")
+        st.markdown("#### 어떻게 읽어야 하나요?")
         st.write(
-            f"세 방법은 모멘텀이 있는 동일 표본 {r['비교 수']}건으로 비교합니다. 무작위 기준은 이론값입니다."
+            f"과거 {r['사건 수']}건 가운데 방향을 예측한 사례는 {r['예측 수']}건입니다. 세 방법은 같은 {r['비교 수']}건에서 비교했습니다."
         )
         st.write(
-            "사건 이전의 관측 완료 표본으로 평균 CAR5 방향을 예측합니다. 표본 5건 미만 또는 절댓값 0.5%p 미만이면 보류합니다."
+            "종목이 5거래일 동안 시장을 앞설지 예측했습니다. 과거 사례가 5건보다 적거나 시장과의 평균 차이가 0.5%p 미만이면 판단을 미뤘습니다."
         )
         st.caption(
-            "같은 사건이 여러 종목에 반복돼 표본 간 독립성이 약합니다. Wilson 구간은 참고치이며 통계적 우위나 LLM 성능을 입증하지 않습니다."
+            "같은 사건도 종목별로 따로 셌습니다. 이 결과만으로 다른 방법보다 뛰어나다고 판단할 수 없습니다. AI 답변의 정확도를 측정한 값도 아닙니다."
         )
     st.markdown("#### 사건 유형별 비교")
     bt["구분"] = bt["구분"].replace(

@@ -1,5 +1,6 @@
 """Streamlit 브리핑 화면. 고정 공개 피드와 로컬 프로필의 경계를 유지한다."""
 
+import re
 import sqlite3
 import zlib
 from datetime import datetime
@@ -16,12 +17,9 @@ from src.briefing import feeds, impact, pipeline, project, storage
 from src.data import news
 from src.llm import usage
 from src.llm.client import LLMError
-from src.ui.dashboard import html, metrics, pill, stamp, summary
+from src.ui.dashboard import PRIORITY, headline, html, pill, stamp, summary
 
-KST = ZoneInfo("Asia/Seoul")
 ET = ZoneInfo("America/New_York")
-LABEL = {"P0": "즉시 확인", "P1": "영향 가능", "P2": "분야 동향"}
-COLOR = {"P0": "#ffc166", "P1": "#52dfc9", "P2": "#9ebafa"}
 
 
 def split(text):
@@ -95,9 +93,14 @@ def app_inventory():
 
 
 def inventory_editor():
-    upload = st.file_uploader(
-        "프로젝트 ZIP · 최대 5MB", type=["zip"], max_upload_size=5
-    )
+    with st.expander("다른 프로젝트 확인하기 · ZIP 업로드"):
+        st.caption(
+            "파일을 올리지 않으면 현재 앱을 확인합니다. ZIP 안의 코드는 실행하지 않고 "
+            "이 화면을 사용하는 동안만 분석합니다. 비밀번호와 API 키는 빼 주세요."
+        )
+        upload = st.file_uploader(
+            "프로젝트 ZIP · 최대 5MB", type=["zip"], max_upload_size=5
+        )
     if not upload:
         st.session_state.pop("upload_inventory", None)
         return app_inventory(), "MARKET LENS AI"
@@ -110,11 +113,11 @@ def inventory_editor():
             inv = project.scan(data)
             st.session_state["upload_inventory"] = (key, inv)
         else:
-            st.caption("동일 ZIP · 세션 분석 캐시 사용")
+            st.caption("같은 ZIP의 이전 결과를 사용합니다. (세션 분석 캐시)")
         return inv, "업로드 프로젝트"
     except (ValueError, BadZipFile, OSError, RuntimeError, EOFError, zlib.error):
         st.warning(
-            "유효한 일반 ZIP이 아니거나 용량 한도를 초과했습니다. 프로젝트 판정을 생략합니다."
+            "이 파일은 읽을 수 없습니다. 암호가 없는 일반 ZIP인지, 전체 크기가 5MB 이하인지 확인하세요."
         )
         return None, "판정 생략"
 
@@ -138,12 +141,10 @@ def fetch_items():
 
     poll()
     cache = storage.feeds()
-    with st.expander(
-        "공급자별 수집 기록",
-        expanded=bool(
-            cache and any(r["status"].startswith("실패") for r in cache.values())
-        ),
-    ):
+    failed = sum(r["status"].startswith("실패") for r in cache.values())
+    if failed:
+        st.caption(f"출처 {failed}곳의 갱신에 실패했습니다. 해당 출처는 이전에 저장한 뉴스만 표시합니다.")
+    with st.expander("출처별 수집 기록"):
         if not cache:
             st.caption("첫 수집 전입니다.")
         for name, row in cache.items():
@@ -152,31 +153,31 @@ def fetch_items():
                 f"  ·  마지막 저장 {stamp(feeds.utc(row['succeeded'])) if row['succeeded'] else '없음'}"
             )
         st.caption(
-            "공개 검색어로 최근 하루 GDELT 영어 기사와 공식 개발자 공지를 조회합니다. 장애 시 이전 캐시의 날짜를 확인하세요."
+            "최근 하루 동안 GDELT가 찾은 영어 기사와 공식 개발자 공지를 조회합니다."
         )
     return cache
 
 
 def evidence_details(ev, label):
     if not ev:
-        st.caption("선택한 소스에서 적용 대상 패키지를 특정하지 못했습니다.")
+        st.caption("프로젝트에서 공지와 관련된 프로그램을 찾지 못했습니다.")
         return
     st.text(
-        f"{label} · {ev['package']} · 설치 {ev['installed'] or '미상'} · 고정 {ev['pinned'] or '미상'}"
+        f"{label} · {ev['package']} · 설치 버전 {ev['installed'] or '미확인'} · 파일에 지정한 버전 {ev['pinned'] or '미확인'}"
     )
     if ev["requirements"]:
-        st.text("의존성 선언  " + " / ".join(ev["requirements"][:4]))
+        st.text("설치 목록  " + " / ".join(ev["requirements"][:4]))
     if ev["imports"]:
         st.text(
-            f"직접 import {len(ev['imports'])}곳  ·  " + " / ".join(ev["imports"][:3])
+            f"코드에서 불러온 곳 {len(ev['imports'])}개  ·  " + " / ".join(ev["imports"][:3])
         )
     if ev["calls"]:
         st.text(
-            f"직접 호출 후보 {len(ev['calls'])}곳  ·  " + " / ".join(ev["calls"][:2])
+            f"함수를 사용하는 것으로 보이는 곳 {len(ev['calls'])}개  ·  " + " / ".join(ev["calls"][:2])
         )
     result = {True: "범위 일치", False: "범위 밖", None: "판단 불가"}[ev["affected"]]
     st.caption(
-        f"공지 버전 범위 {ev['spec'] or '정보 부족'} · {result} · 호출 이름 일치만으로 장애를 확정할 수 없습니다."
+        f"공지 대상 버전 {ev['spec'] or '정보 부족'} · {result} · 함수 이름이 같아도 실제 장애가 발생한다는 뜻은 아닙니다."
     )
 
 
@@ -187,10 +188,25 @@ def market_button(card, demo):
         )
         return
     key = card["key"]
-    tk = st.selectbox("시장 분석 후보", card["targets"], key="tk" + key)
+    targets = card["targets"]
+    if demo:
+        try:
+            saved = scenarios.by_id(card["scenario"])
+        except (KeyError, ValueError, OSError):
+            st.warning("시연 자료가 없습니다. 다른 기사를 선택해 주세요.")
+            return
+        if saved["ticker"] not in targets:
+            st.caption("이 관심 종목에 맞는 시연 자료가 없습니다.")
+            return
+        targets = [saved["ticker"]]
+    if len(targets) == 1:
+        tk = targets[0]
+        st.caption(f"{tk} · {config.COMPANY_NAMES[tk]}의 과거 반응을 비교합니다.")
+    else:
+        tk = st.selectbox("분석할 종목", targets, key="tk" + key)
     if not demo:
         st.caption(
-            "원문에서 실제 발표와 해당 종목의 관련성을 확인하세요. 입력한 기사는 금융 모델로 전달됩니다."
+            "원문을 먼저 확인하세요. 분석 시 기사 정보와 종목을 AI에 보내며 비용이 발생할 수 있습니다."
         )
         date = st.date_input(
             "발표일 · 미국 동부 기준",
@@ -202,11 +218,13 @@ def market_button(card, demo):
             "실제 발표와 해당 종목의 관련성을 원문에서 확인했습니다", key="ok" + key
         )
     if st.button(
-        "시장 분석 실행", key="go" + key, disabled=not demo and not (date and confirmed)
+        "시장 분석 실행",
+        key="go" + key,
+        type="primary",
+        disabled=not demo and not (date and confirmed),
     ):
         if demo:
-            inp = scenarios.to_inputs(scenarios.by_id(card["scenario"]))
-            inp.update(ticker=tk)
+            inp = scenarios.to_inputs(saved)
         else:
             article = {
                 k: card.get(k, "") for k in ("title", "summary", "source", "url")
@@ -264,54 +282,56 @@ def insight_button(card):
             st.text(name + "   " + st.session_state[key][field])
 
 
-def show_card(card, state, demo, label):
+def _article_label(card, state):
+    """접힌 카드도 제목과 우선순위만으로 골라 읽을 수 있게 한다."""
+    title = " ".join(headline(card).split())
+    # 외부 제목에 포함된 링크나 이미지가 펼침 제목의 마크다운이 되지 않게 한다.
+    title = re.sub(r"([\\`*_{}\[\]<>#!|~$])", r"\\\1", title)
+    flag = "읽음 · " if state == "read" else ""
+    return f"{flag}{PRIORITY[card['priority']]}　·　{title}"
+
+
+def show_card(card, state, demo, label, *, first=True):
     key = card["key"]
-    source = card["source"]
-    when = (
-        "발표 "
-        + stamp(card.get("published_at_utc"))
-        + " · 수집 "
-        + stamp(card.get("collected_at_utc"))
-    )
-    if card.get("seen_at_utc"):
-        when += " · GDELT 포착 " + stamp(card["seen_at_utc"])
     if demo:
         when = (
-            "시연용 · 실시간 수집 없음"
+            "시연용"
             if card["provider"] == "example"
-            else "발표 " + stamp(card["published_at_utc"]) + " · 저장 시나리오"
+            else "발표 " + stamp(card["published_at_utc"]) + " · 과거 사건"
         )
+    else:
+        when = "발표 " + stamp(card.get("published_at_utc"))
+        when += " · 수집 " + stamp(card.get("collected_at_utc"))
+        if card.get("seen_at_utc"):
+            when += " · GDELT 포착 " + stamp(card["seen_at_utc"])
+
+    title = headline(card)
+    subtitle = summary(card) if title == card["title"] else ""
     related = set(card["projects"])
     if card["evidence"]:
         related.add(label)
-    with st.container(border=True):
-        html(f"""<div class="line">{pill(card)}<small>{escape(source)}　·　{escape(when)}</small></div>
-        <div class="lead">{escape(card["title"])}</div><div class="desc">{escape(summary(card))}</div>
-        <div class="analysis"><b class="green">개인 영향　</b>{escape(card["interpretation"])}<div class="desc">{escape("　/　".join(card["why"]))}</div>
-        <small>프로젝트　{escape(", ".join(sorted(related)) or "미확인")}　 ·　종목　{escape(", ".join(dict.fromkeys(card["tickers"] + card["targets"])) or "미확인")}</small></div>
-        <div class="pair"><div><small class="amber">위험</small>{escape(card["risk"])}</div><div><small class="green">기회</small>{escape(card["opportunity"])}</div></div>
-        <div class="note">확인할 일　{escape(card["todo"])}</div>""")
-        with st.expander("원문 정보와 선정 근거"):
-            st.text(card["trust"])
-            if card.get("coverage"):
-                st.caption(f"같은 사건 관련 보도 {len(card['coverage'])}건")
-            if card.get("summary"):
-                st.text(card["summary"])
-            for report in card.get("coverage", []):
-                if feeds.safe_url(report.get("url")):
-                    st.link_button("관련 보도 · " + report["source"], report["url"])
-            for ev in card["evidences"]:
-                evidence_details(ev, label)
-            if (
-                not demo
-                and config.LLM_PROVIDER != "mock"
-                and card["priority"] in ("P0", "P1")
-            ):
-                insight_button(card)
+    connections = sorted(related) + list(dict.fromkeys(card["tickers"] + card["targets"]))
+    if state == "read":
+        when += " · 읽음"
+
+    # 첫 기사는 바로 읽고, 뒤의 기사들은 같은 화면에서 제목으로 골라 펼친다.
+    container = (
+        st.container(border=True)
+        if first
+        else st.expander(_article_label(card, state), key="article_" + key)
+    )
+    with container:
+        heading = f'<div class="lead">{escape(title)}</div>' if first else ""
+        if subtitle and subtitle != title:
+            heading += f'<div class="desc">{escape(subtitle)}</div>'
+        html(f"""<div class="line">{pill(card)}<small>{escape(card['source'])} · {escape(when)}</small></div>
+        {heading}
+        <div class="analysis"><b class="green">나와 어떤 관련이 있나요?</b>
+        <div class="desc">{escape(card['interpretation'])}</div>
+        <small>{escape(" · ".join(connections))}</small></div>
+        <div class="note"><b>확인할 일</b>　{escape(card['todo'])}</div>""")
         if card["targets"]:
             market_button(card, demo)
-        else:
-            st.caption("금융 분석 보류 · " + card["hold"])
         with st.container(horizontal=True):
             if feeds.safe_url(card.get("url")):
                 st.link_button("원문 보기", card["url"])
@@ -328,6 +348,29 @@ def show_card(card, state, demo, label):
                 on_click=storage.mark,
                 args=(key, None if state == "hidden" else "hidden"),
             )
+        can_analyze = (
+            not demo
+            and config.LLM_PROVIDER != "mock"
+            and card["priority"] in ("P0", "P1")
+        )
+        with st.expander("선정 이유와 원문 정보" + (" · AI 분석" if can_analyze else "")):
+            html(f"""<div class="desc">{escape(" / ".join(card["why"]))}</div>
+            <div class="pair"><div><small class="amber">주의할 점</small>{escape(card['risk'])}</div>
+            <div><small class="green">활용할 점</small>{escape(card['opportunity'])}</div></div>""")
+            if not card["targets"]:
+                st.caption("금융 분석 보류 · " + card["hold"])
+            for ev in card["evidences"]:
+                evidence_details(ev, label)
+            st.text(card["trust"] + " · " + card["title"])
+            if card.get("summary") and card["summary"] != subtitle:
+                st.text(card["summary"])
+            if card.get("coverage"):
+                st.caption(f"같은 사건 관련 보도 {len(card['coverage'])}건")
+            for report in card.get("coverage", []):
+                if feeds.safe_url(report.get("url")):
+                    st.link_button("관련 보도 · " + report["source"], report["url"])
+            if can_analyze:
+                insight_button(card)
 
 
 def briefing(cards, feedback, demo, label):
@@ -343,101 +386,151 @@ def briefing(cards, feedback, demo, label):
     )
     selected = pipeline.filtered(cards, choice, feedback)
     if not selected:
-        st.info("이 조건에 맞는 기사가 없습니다.")
-        return
-    st.caption(
-        f"중요도순 · {len(selected)}건 · 가상 공지는 실제 변경 사항이 아닙니다."
-        if demo
-        else f"중요도순 · {len(selected)}건 · 한국어 개요는 제목과 제공 요약 기준입니다."
-    )
-    if len(selected) > 5:
-        if st.toggle("최신순으로 정렬"):
-            selected.sort(
-                key=lambda c: c.get("published_at_utc") or c.get("seen_at_utc") or "",
-                reverse=True,
-            )
-        page = st.number_input(
-            "페이지",
-            min_value=1,
-            max_value=(len(selected) + 4) // 5,
-            step=1,
-            key="page" + choice,
-        )
-        selected = selected[(page - 1) * 5 : page * 5]
-    for card in selected:
-        show_card(card, feedback.get(card["key"]), demo, label)
-
-
-def evidence_panel(inv, notice, uid):
-    found = inv.match_all({"title": notice})
-    if not found:
         st.info(
-            "관련 선언과 import를 식별하지 못했습니다. 패키지 이름 또는 분석 범위를 확인하세요."
+            "아직 수집한 뉴스가 없습니다. 위에서 ‘지금 뉴스 수집’을 눌러 보세요."
+            if not demo and not cards and not storage.feeds()
+            else "이 조건에 맞는 기사가 없습니다. 다른 필터나 관심사 설정을 확인해 주세요."
         )
-    for ev in found:
-        result = {True: "범위 일치", False: "범위 밖", None: "판단 불가"}[
-            ev["affected"]
-        ]
-        decision = (
-            "긴급 알림 제외"
-            if ev["affected"] is False
-            else "우선 점검"
-            if ev["affected"] and ev["calls"]
-            else "추가 확인"
-        )
-        steps = [
-            ("공지 발견", ev["package"]),
-            ("의존성", f"선언 {len(ev['requirements'])} · import {len(ev['imports'])}"),
-            ("버전 대조", f"{ev['installed'] or ev['pinned'] or '미상'} · {result}"),
-            ("코드 위치", f"직접 호출 후보 {len(ev['calls'])}곳"),
-            ("영향 판단", decision),
-            ("대응", "배포 환경 확인"),
-        ]
-        html(
-            '<div class="steps">'
-            + "".join(
-                f'<div class="step"><span class="caps">0{i}</span><strong>{name}</strong><small>{escape(value)}</small></div>'
-                for i, (name, value) in enumerate(steps, 1)
-            )
-            + "</div>"
-        )
-        with st.expander(
-            "코드 근거 펼치기 · " + ev["package"], expanded=bool(ev["calls"])
-        ):
-            evidence_details(ev, "정적 분석")
-            if ev["snippets"]:
-                st.code(
-                    "\n".join(ev["snippets"][:50]), language="text", wrap_lines=True
+        return
+
+    count = len(selected)
+    ordering = "중요도순"
+    if count > 5:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            if st.toggle("최신순으로 정렬"):
+                selected.sort(
+                    key=lambda c: c.get("published_at_utc") or c.get("seen_at_utc") or "",
+                    reverse=True,
                 )
-            else:
-                st.caption("공지의 API 이름과 일치하는 직접 호출을 찾지 못했습니다.")
-            st.caption(
-                "인수는 숨겼습니다. 별칭과 줄 번호는 소스에서 추출한 후보입니다. 동적 호출·간접 참조와 실행 여부는 확인이 필요합니다."
+                ordering = "최신순"
+            pages = (count + 4) // 5
+            page_key = "page" + choice
+            if st.session_state.get(page_key, 1) > pages:
+                st.session_state[page_key] = pages
+            page = st.number_input(
+                "페이지",
+                min_value=1,
+                max_value=pages,
+                step=1,
+                key=page_key,
+                width=138,
+                label_visibility="collapsed",
             )
+            st.caption(f"/ {pages}페이지")
+        selected = selected[(page - 1) * 5 : page * 5]
+    note = "시연용 가상 공지와 과거 사건입니다." if demo else "기사 제목과 제공된 요약을 바탕으로 분류했습니다."
+    st.caption(f"{ordering} · 총 {count}건　{note}")
+    for index, card in enumerate(selected):
+        show_card(card, feedback.get(card["key"]), demo, label, first=index == 0)
+
+
+def _version_range(spec):
+    """영향 범위의 단순 비교 연산자만 한국어로 읽어 준다."""
+    words = {"<": "미만", ">": "초과", "<=": "이하", ">=": "이상", "==": "만", "!=": "제외"}
+    parts = []
+    for condition in (spec or "").split(","):
+        match = re.fullmatch(r"([<>]=?|[!=]=)([0-9.]+)", condition)
+        if not match:
+            return spec or "범위 미확인"
+        parts.append(f"{match[2]} {words[match[1]]}")
+    return ", ".join(parts)
+
+
+def evidence_panel(inv, notice, uid, *, found=None):
+    if found is None:
+        found = inv.match_all({"title": notice})
+    if not found:
+        st.info("프로젝트에서 공지와 일치하는 기술을 찾지 못했습니다. 설치 목록과 소스 파일이 포함됐는지 확인하세요.")
+    for ev in found:
+        version = ev["installed"] or ev["pinned"] or "버전 미확인"
+        calls = len(ev["calls"])
+        if ev["affected"] is False:
+            badge, title = "동향", "확인한 버전은 공지 대상에서 제외됩니다."
+            action = "다른 컴퓨터나 서버에서 다른 버전을 쓰는지만 확인하세요."
+        elif ev["affected"] is True:
+            badge = "우선 점검" if calls else "추가 확인"
+            title = "확인한 버전이 공지 대상에 포함됩니다."
+            action = (
+                "아래 코드가 실제로 실행되는지 확인한 뒤 별도 환경에서 변경 사항을 시험하세요."
+                if calls
+                else "공지에 나온 기능을 실제 서비스에서 쓰는지 확인하세요."
+            )
+        else:
+            badge, title = "추가 확인", "공지의 영향을 판단할 정보가 부족합니다."
+            action = "실제로 설치된 버전과 원문에 적힌 버전 범위를 대조하세요."
+        level = {"우선 점검": "P0", "추가 확인": "P1", "동향": "P2"}[badge]
+        origin = "설치 버전" if ev["installed"] else "파일에 지정한 버전"
+        html(f"""<div class="board">
+        <div class="line"><span class="tag {level}">{badge}</span><b>{escape(ev['package'])}</b></div>
+        <div class="lead">{title}</div>
+        <div class="desc">{origin} <b>{escape(version)}</b>　·　공지 대상 <b>{escape(_version_range(ev['spec']))}</b></div>
+        <div class="note"><b>확인할 일</b>　{action}</div></div>""")
+        if calls:
+            st.text(f"사용 가능성이 있는 코드 {calls}곳 · 첫 위치 {ev['calls'][0]}")
+        with st.expander("코드 근거 펼치기 · " + ev["package"]):
+            evidence_details(ev, "코드 확인 결과")
+            if ev["snippets"]:
+                st.code("\n".join(ev["snippets"][:50]), language="text", wrap_lines=True)
+                st.caption("함수에 전달한 값은 숨겼습니다. 파일 이름 뒤 숫자는 줄 번호입니다.")
+            else:
+                st.caption("공지에 나온 기능을 직접 사용하는 코드는 찾지 못했습니다.")
         if uid:
             check_id = sha256((notice + uid + ev["package"]).encode()).hexdigest()
-            for i, task in enumerate(
-                [
-                    "배포 패키지와 공지 적용 범위 대조",
-                    "호출 경로 및 래퍼 사용 여부 점검",
-                    "별도 환경에서 호환성 시험 후 전환 여부 결정",
-                ]
-            ):
-                st.checkbox(task, key=check_id + str(i))
+            with st.expander("배포 전 확인 목록 · " + ev["package"]):
+                for i, task in enumerate(
+                    [
+                        "서비스에서 사용하는 버전과 공지 대조",
+                        "해당 기능을 직접 쓰거나 다른 함수를 통해 쓰는지 확인",
+                        "별도 환경에서 기존 기능이 잘 작동하는지 시험",
+                    ]
+                ):
+                    st.checkbox(task, key=check_id + str(i))
 
 
 def project_view(inv, label, cards, demo):
     if inv is None:
         return
-    metrics(
-        [
-            ("분석 파일", inv.files - inv.skipped),
-            ("라이브러리 후보", len(inv.packages)),
-            ("직접 import", sum(bool(d.imports) for d in inv.packages.values())),
-            ("파싱 생략", inv.skipped),
-        ]
+    checked = inv.files - inv.skipped
+    html(
+        f'<div class="line"><span class="section">{escape(label)}</span>'
+        f'<small>확인한 파일 {checked}개 · 읽지 못한 파일 {inv.skipped}개</small></div>'
     )
-    with st.expander(label + " · 선언 및 직접 import 목록"):
+    if not checked:
+        st.warning("읽을 수 있는 파일이 없습니다. ZIP에 Python 코드나 설치 목록이 있는지 확인하세요.")
+        return
+    related = {c["key"]: c for c in cards if c["evidences"]}
+    labels = {
+        key: ("가상 공지 · " if c["provider"] == "example" else "") + headline(c)
+        for key, c in related.items()
+    }
+    labels["custom"] = "가상 공지 직접 입력"
+    if "project_notice" in st.session_state and st.session_state["project_notice"] not in labels:
+        st.session_state.pop("project_notice")
+    which = st.selectbox(
+        "관련 공지", list(labels), format_func=labels.get, key="project_notice"
+    )
+    if which == "custom":
+        notice = st.text_input(
+            "가상 공지 · 외부 전송 없음",
+            pipeline.NOTICE if demo else "",
+            placeholder="예시 · Pandas 4.0 미만 read_csv 지원 종료",
+            max_chars=450,
+            key="notice_demo" if demo else "notice_live",
+        )
+    else:
+        c = related[which]
+        notice = c["title"] + "\n" + (c.get("summary") or "")
+    if notice.strip():
+        # 기사 목록에서 이미 대조한 제목과 요약을 그대로 사용한다.
+        evidence_panel(
+            inv, notice, st.session_state.get("upload_inventory", (label,))[0],
+            found=related[which]["evidences"] if which in related else None,
+        )
+    else:
+        st.info("관련 공지를 선택하거나 기술 이름과 대상 버전을 입력하세요.")
+
+    loaded = sum(bool(d.imports) for d in inv.packages.values())
+    with st.expander(f"프로젝트의 기술 목록 · {len(inv.packages)}개"):
         rows = [
             {
                 "패키지": name,
@@ -448,30 +541,11 @@ def project_view(inv, label, cards, demo):
             }
             for name, d in sorted(inv.packages.items())
         ]
+        st.caption(
+            f"코드에서 직접 불러온 항목은 {loaded}개입니다. 설치 목록에는 다른 프로그램이 필요로 하는 항목도 포함됩니다. "
+            "ZIP에서는 파일에 명시된 고정 버전만 비교합니다."
+        )
         st.dataframe(rows, hide_index=True, width="stretch")
-        st.caption(
-            "ZIP은 고정 버전만 비교합니다. 선언에는 간접 의존성이, import에는 로컬 모듈이 포함될 수 있습니다."
-        )
-    related = [c for c in cards if c["evidences"]]
-    labels = [
-        ("가상 공지 · " if c["provider"] == "example" else "") + c["title"]
-        for c in related
-    ] + ["가상 공지 직접 입력"]
-    which = st.selectbox(
-        "관련 공지", range(len(labels)), format_func=lambda i: labels[i]
-    )
-    if which == len(related):
-        notice = st.text_input(
-            "가상 공지 · 외부 전송 없음", pipeline.NOTICE, max_chars=450
-        )
-    else:
-        c = related[which]
-        notice = c["title"] + "\n" + (c.get("summary") or "")
-        st.caption(
-            ("가상 공지 · " if c["provider"] == "example" else "수집 공지 · ")
-            + c["todo"]
-        )
-    evidence_panel(inv, notice, st.session_state.get("upload_inventory", (label,))[0])
 
 
 def demos():

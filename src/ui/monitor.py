@@ -108,13 +108,18 @@ def show(res, edition):
             + (" · 일부 누락" if total["incomplete"] else "")
             + " · 처리 시간은 노드 내부 측정값이며 표시 대기는 제외합니다."
         )
+        if res.get("forecast_history"):
+            with st.expander("전망 원문과 수정 기록 · JSON"):
+                for i, original in enumerate(res["forecast_history"], 1):
+                    st.caption(f"{i}차 전망")
+                    st.json(original, expanded=False)
         st.button("금융 결과 보기", on_click=navigate, args=("금융 분석",))
     else:
         st.info(
             "아직 금융 실행 기록이 없습니다. 브리핑에서 시장 분석이 가능한 기사를 선택하세요."
         )
         st.button("금융 분석 열기", on_click=navigate, args=("금융 분석",))
-    st.markdown("#### 현재 브리핑의 로컬 처리 결과")
+    st.markdown("#### 뉴스를 고른 과정")
     html(
         '<div class="steps">'
         + "".join(

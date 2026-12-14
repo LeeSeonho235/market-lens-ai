@@ -55,22 +55,23 @@ def _mock(state: dict) -> dict:
     bear_ref = [i("ci_lo5")] + ([i("worst")] if i("worst") else [])
     out = {
         "base_rate_text": (f"과거 유사 사건 [{i('n')}]건의 5거래일 누적 초과수익률은 평균 [{i('mean5')}], "
-                           f"중앙값 [{i('median5')}], 상승 비율 [{i('hit5')}]입니다."),
-        "bull_factors": [{"text": f"평균 CAR5 [{i('mean5')}]와 상승 비율 [{i('hit5')}]이 기저율 근거입니다.",
-                          "refs": [i("mean5"), i("hit5")]}],
-        "bear_factors": [{"text": f"90% 신뢰구간 하한 [{i('ci_lo5')}]로 불확실성이 큽니다.",
+                           f"중앙값 [{i('median5')}], 시장을 앞선 비율 [{i('hit5')}]입니다."),
+        "bull_factors": [{"text": f"과거 비슷한 사건에서 시장보다 성과가 좋았던 비율은 [{i('hit5')}]입니다.",
+                          "refs": [i("hit5")]}],
+        "bear_factors": [{"text": f"과거 평균의 90% 신뢰구간 하한은 [{i('ci_lo5')}]입니다.",
                           "refs": [x for x in bear_ref if x]}],
-        "scenarios": [{"condition": "후속 세부 규정이나 추가 발표가 이어지는 경우",
-                       "tendency": f"과거처럼 변동성이 커질 수 있음 [{i('vol60')}]",
+        "scenarios": [{"condition": "새 발표가 기존 예상을 바꾼다면",
+                       "tendency": f"과거 평균과 달라질 수 있습니다. 직전 변동성도 함께 보세요. [{i('vol60')}]",
                        "horizon": 5, "refs": [i("vol60")] + src}],
         "lean": lean,
-        "lean_reason": {"text": "코드가 계산한 기저율 방향을 따름", "refs": [i("mean5")]},
+        "lean_reason": {"text": "과거 평균과 표본의 크기, 비교한 사건의 범위를 반영했습니다.", "refs": [i("mean5")]},
         "horizon_days": 5,
         "confidence": st["code_label"],
         "counterexamples_mentioned": [cex[0]["event_id"]] if cex else [],
     }
     if cex:
-        out["bear_factors"].append({"text": f"{cex[0]['t0']} 사례처럼 평균과 반대로 움직인 경우가 있습니다.",
+        side = "bull_factors" if st["aggs"]["5"]["mean"] < 0 else "bear_factors"
+        out[side].append({"text": f"{cex[0]['t0']} 사례처럼 평균과 반대로 움직인 경우가 있습니다.",
                                     "refs": [i("hit5")]})
     if st.get("overlap_share", 0) > config.OVERLAP_ALERT:
         out["bear_factors"].append({"text": f"다른 사건과 겹친 비율 [{i('overlap')}]이 높아 해석에 주의가 필요합니다.",

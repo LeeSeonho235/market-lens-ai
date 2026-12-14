@@ -2,6 +2,7 @@
 
 import argparse
 import io
+import os
 import re
 import shutil
 from pathlib import Path
@@ -18,7 +19,7 @@ def main():
     if options.screens:
         options.screens.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as engine:
-        browser = engine.chromium.launch(executable_path=shutil.which("chromium"))
+        browser = engine.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or shutil.which("chromium"))
         page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
         page.set_default_timeout(13000)
         failures = []
@@ -42,6 +43,9 @@ def main():
             wait()
 
         def tab(text):
+            if text in ("시연실", "설정", "에이전트 모니터", "백테스트"):
+                if page.get_by_role("tab", name="더보기").get_attribute("aria-selected") != "true":
+                    click("더보기", "tab")
             click(text, "tab")
             assert (
                 page.get_by_role("tab", name=text, exact=True).get_attribute(
@@ -60,7 +64,7 @@ def main():
             clipped = page.locator(
                 ".lens .step:visible, .lens .lead:visible, .lens .measure:visible, .lens .board:visible"
             ).evaluate_all(
-                "arr=>arr.filter(e=>e.scrollWidth>e.clientWidth+2 || e.scrollHeight>e.clientHeight+2).map(e=>e.className)"
+                "arr=>arr.filter(e=>e.scrollWidth>e.clientWidth+2 || e.scrollHeight>e.clientHeight+2).map(e=>[e.className,e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight])"
             )
             assert not clipped, (label, clipped)
             if options.screens:
@@ -68,7 +72,13 @@ def main():
             print("OK", label, sizes, flush=True)
 
         check("오늘의 브리핑")
-        check("모의 LLM")
+        check("AI 응답 예시")
+        assert page.locator('[role="tablist"]:visible').first.get_by_role("tab").count() == 5
+        dictionary = page.get_by_text("용어 사전", exact=True)
+        dictionary.click()
+        check("종목 수익률에서 SPY 수익률을 매일 빼고")
+        shot("glossary")
+        dictionary.click()
         assert page.locator(".lens img.area").evaluate(
             "e=>e.complete && e.naturalWidth>0"
         )
@@ -89,6 +99,7 @@ def main():
             z.writestr(
                 "src/probe.py", "import pandas as pd\npd.read_csv('redacted-argument')"
             )
+        page.get_by_text("다른 프로젝트 확인하기 · ZIP 업로드", exact=True).first.click()
         field = page.locator("input[type=file]").first
 
         def upload(data):
@@ -107,12 +118,19 @@ def main():
         check("일반 ZIP")
         page.reload()
         check("오늘의 브리핑")
-        click("금융 연결 기사")
+        click("금융 뉴스 보기")
         check("시장 분석 실행")
         shot("briefing")
         click("시장 분석 실행")
         check("HTML 보고서 다운로드")
         shot("market")
+        page.locator("a.chip.f:visible").first.click()
+        page.wait_for_function("()=>document.querySelector('details.fact-list[open] tr:target')")
+        page.locator("details.fact-list summary:visible").first.click()
+        click("에이전트 기록 보기")
+        check("실행 타임라인")
+        click("금융 결과 보기")
+        check("HTML 보고서 다운로드")
         for w, h in [(1366, 768), (390, 844)]:
             page.set_viewport_size({"width": w, "height": h})
             page.wait_for_timeout(550)
@@ -130,6 +148,8 @@ def main():
             click("HTML 보고서 다운로드")
         doc = info.value.path().read_text(encoding="utf-8")
         assert "반대 근거" in doc and "NVDA" in doc and "CAR5" in doc
+        if options.screens:
+            info.value.save_as(options.screens / "market.html")
         print("OK report", len(doc), flush=True)
         tab("시연실")
         check("모바일 기기")

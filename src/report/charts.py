@@ -10,10 +10,10 @@ from src.ui.style import PALETTES
 
 def _layout(fig: go.Figure, title: str, light: bool = False, height: int = 320) -> go.Figure:
     fig.update_layout(
-        title=dict(text=title, font=dict(size=14)), height=height, margin=dict(l=40, r=16, t=44, b=70),
+        title=dict(text=title, font=dict(size=17)), height=height, margin=dict(l=48, r=16, t=52, b=85),
         template="plotly_white" if light else "plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        legend=dict(orientation="h", y=-0.30, font=dict(size=11)), font=dict(size=12),
+        legend=dict(orientation="h", y=-0.30, font=dict(size=13)), font=dict(size=14),
     )
     fig.update_yaxes(tickformat="+.0%", zeroline=True, zerolinewidth=1, gridcolor="rgba(150,150,150,.15)")
     fig.update_xaxes(gridcolor="rgba(150,150,150,.10)")
@@ -40,7 +40,7 @@ def car_path(similar: list[dict], actual: dict | None = None, light: bool = Fals
         se = np.nanstd(m, axis=0, ddof=1) / np.sqrt(np.maximum(n, 1))
         hi, lo = mean + 1.645 * se, mean - 1.645 * se
         fig.add_trace(go.Scatter(x=xs + xs[::-1], y=list(hi) + list(lo[::-1]), fill="toself",
-                                 fillcolor="rgba(45,212,191,.15)", line=dict(width=0), name="평균 ±90% 구간",
+                                 fillcolor="rgba(45,212,191,.15)", line=dict(width=0), name="평균의 90% 구간",
                                  hoverinfo="skip"))
         fig.add_trace(go.Scatter(x=xs, y=mean, mode="lines", line=dict(width=3, color="#2dd4bf"),
                                  name=f"유사 사건 평균 (n={len(mat)})",
@@ -52,8 +52,8 @@ def car_path(similar: list[dict], actual: dict | None = None, light: bool = Fals
                                  hovertemplate="T%{x}: %{y:+.2%}<extra>이번 사건</extra>"))
     fig.add_vline(x=0, line=dict(color="rgba(200,200,200,.5)", dash="dash"))
     fig.add_annotation(x=0, y=1, yref="paper", text="T0", showarrow=False, yanchor="bottom")
-    fig.update_xaxes(title_text="T0 기준 거래일", dtick=5)
-    return _layout(fig, "SPY 대비 누적 초과수익률 · T0-1 기준", light)
+    fig.update_xaxes(title_text="기준일 전후 거래일", dtick=5)
+    return _layout(fig, "시장 대비 성과 추이", light)
 
 
 def mean_bars(stats: dict, light: bool = False, palette: str = "us") -> go.Figure:
@@ -68,7 +68,7 @@ def mean_bars(stats: dict, light: bool = False, palette: str = "us") -> go.Figur
                              marker=dict(symbol="diamond", size=10, color="#e5e7eb" if not light else "#111827")))
     labels = ["—" if m is None else f"{m:+.2%}" for m in means]
     fig.update_xaxes(tickmode="array", tickvals=[f"CAR{h}" for h in hs],
-                     ticktext=[f"CAR{h}<br>{label}" for h, label in zip(hs, labels)])
+                     ticktext=[f"{h}거래일<br>{label}" for h, label in zip(hs, labels)])
     return _layout(fig, "기간별 평균과 중앙값", light)
 
 
@@ -82,11 +82,11 @@ def backtest_bars(summary, light: bool = False) -> go.Figure:
         err = dict(type="data", symmetric=False, array=[hi - vals[0], 0, 0, 0],
                    arrayminus=[vals[0] - lo, 0, 0, 0], color="#fbbf24", thickness=2, width=10) \
             if (lo == lo and hi == hi) else None
-        fig.add_trace(go.Bar(x=["정량 모델", "항상 상승", "모멘텀", "무작위"], y=vals, error_y=err,
+        fig.add_trace(go.Bar(x=["모델", "항상 상승", "최근 추세", "무작위"], y=vals, error_y=err,
                              marker_color=["#2dd4bf", "#6b7280", "#6b7280", "#4b5563"],
                              text=[("N/A" if v != v else f"{v:.1%}") for v in vals], textposition="inside",
                              insidetextanchor="middle", textfont=dict(size=13)))
         fig.add_hline(y=0.5, layer="below", line=dict(color="rgba(200,200,200,.5)", dash="dot"))
-    fig = _layout(fig, "방향 적중률 · 노란 선은 95% 신뢰구간", light)
+    fig = _layout(fig, "적중률과 95% 신뢰구간", light)
     fig.update_yaxes(tickformat=".0%", range=[0, 1])
     return fig

@@ -144,7 +144,13 @@ def assess(item, profile: Profile, evidence=None):
     projects = [
         name for name, terms in profile.projects.items() if by_topic(text, terms)
     ]
-    event, targets = market(item, text, profile.tickers)
+    # 저장된 시연은 해당 기사와 종목의 조합으로만 재생할 수 있다.
+    demo_ticker = None
+    candidates = profile.tickers
+    if item.get("provider") == "scenario" and item.get("scenario"):
+        demo_ticker = scenarios.by_id(item["scenario"])["ticker"]
+        candidates = [t for t in candidates if t == demo_ticker]
+    event, targets = market(item, text, candidates)
     reasons = [
         ("사용 기술", tools),
         ("프로젝트", projects),
@@ -221,17 +227,19 @@ def assess(item, profile: Profile, evidence=None):
         interpretation = "희망 직무나 연구 분야와 관련된 동향입니다. 실제 채용 수요나 기술 도입은 확인되지 않았습니다."
     else:
         interpretation = "관심 분야의 동향입니다. 키워드만으로 실제 도입이나 재무 영향을 판단할 수 없습니다."
+    if targets:
+        hold = ""
+    elif event and demo_ticker:
+        hold = f"이 기사의 시연은 {demo_ticker}만 지원합니다. 관심 종목에 {demo_ticker}를 추가하면 분석할 수 있습니다."
+    elif event:
+        hold = "사건에 연결할 관심 종목이 없습니다."
+    else:
+        hold = "실제 발표로 확인할 수 있는 실적·FOMC·미국 반도체 수출 규제에 해당하지 않습니다."
     return dict(
         item,
         interpretation=interpretation,
         company_match=bool(related or reasons[2][1]),
-        hold=""
-        if targets
-        else (
-            "사건에 연결할 관심 종목이 없습니다."
-            if event
-            else "실제 발표로 확인할 수 있는 실적·FOMC·미국 반도체 수출 규제에 해당하지 않습니다."
-        ),
+        hold=hold,
         risk={
             "지원 변경": "구버전 호출이 중단될 수 있습니다.",
             "요금·한도": "현재 사용량에서 한도나 비용이 달라질 수 있습니다.",
@@ -328,7 +336,7 @@ def samples():
             article,
             provider="scenario",
             published_at_utc=article["published_at"],
-            summary_ko="미국 상무부가 첨단 AI 칩의 원격 접근 관련 수출 통제 규칙을 발표한 사례입니다.",
+            summary_ko="미국, 해외에서 AI 칩을 원격으로 쓰는 경우도 수출 규제",
             scenario=sc["id"],
         )
     ]

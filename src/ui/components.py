@@ -7,10 +7,11 @@ import re
 
 import config
 from src.agents.checks import CHECK_NAMES
-from src.agents.common import ACTION_KO, DIR_KO, SURPRISE_KO, TYPE_KO, attrs_ko
+from src.agents.common import ACTION_KO, DIR_KO, SCOPE_KO, SURPRISE_KO, TYPE_KO
 from src.agents.facts import fmt_pct
 from src.agents.state import NODE_LABELS
 from src.analysis.similarity import LEVEL_DESC
+from src.briefing.feeds import safe_url
 from src.ui.style import PALETTES
 
 BADGE_KO = {**DIR_KO, **ACTION_KO, **{k: v for k, v in SURPRISE_KO.items()}}
@@ -20,6 +21,17 @@ ID_RE = re.compile(r"\[((?:F|S)\d+)\]")
 
 def esc(s) -> str:
     return html.escape(str(s if s is not None else ""))
+
+
+def _link(text, url, *, chip=False, title="") -> str:
+    """미입력·잘못된 주소는 새 창을 열지 않고 출처 이름만 남긴다."""
+    attrs = ' class="chip s"' if chip else ""
+    if title:
+        attrs += f' title="{esc(title)}"'
+    if not isinstance(url, str) or not safe_url(url) or not url.isprintable():
+        return f'<span{attrs}>{esc(text)}</span>'
+    return (f'<a{attrs} href="{esc(url)}" target="_blank" rel="noopener noreferrer">'
+            f'{esc(text)}</a>')
 
 
 def _isnan(x) -> bool:
@@ -54,17 +66,19 @@ def render_refs(text: str, facts: dict, sources: dict) -> str:
     for m in ID_RE.finditer(text or ""):
         out.append(esc(text[last:m.start()]))
         rid = m.group(1)
+        last = m.end()
         if rid.startswith("F") and rid in facts:
             f = facts[rid]
-            out.append(f'<span class="fv">{esc(f["display"])}</span>'
-                       f'<a class="chip f" href="#fact-{rid}" title="{esc(f["label"])}">{rid}</a>')
+            # 한글 수량 단위 앞에 근거 버튼이 끼어들지 않도록 값과 단위를 함께 표시한다.
+            suffix = "건" if f.get("unit") == "건" and text.startswith("건", last) else ""
+            last += len(suffix)
+            out.append(f'<span class="ref-value"><span class="fv">{esc(f["display"])}{suffix}</span>'
+                       f'<a class="chip f" href="#fact-{rid}" title="{esc(f["label"])}">{rid}</a></span>')
         elif rid.startswith("S") and rid in sources:
             s = sources[rid]
-            out.append(f'<a class="chip s" href="{esc(s.get("url", ""))}" target="_blank" '
-                       f'title="{esc(s.get("title", ""))}">{rid}</a>')
+            out.append(_link(rid, s.get("url"), chip=True, title=s.get("title")))
         else:
             out.append(f'<span class="chip bad" title="존재하지 않는 ID">{esc(rid)}?</span>')
-        last = m.end()
     out.append(esc((text or "")[last:]))
     return "".join(out)
 
@@ -72,7 +86,7 @@ def render_refs(text: str, facts: dict, sources: dict) -> str:
 # ------------------------------------------------------------------ 헤더·카드
 def ticker_header(ticker: str, last_close: float, chg: float, last_date: str) -> str:
     cls = signcls(chg)
-    return (f'<div class="ml-card"><div class="ml-sub">{esc(config.COMPANY_NAMES.get(ticker, ticker))} · NASDAQ</div>'
+    return (f'<div class="ml-card"><div class="ml-sub">{esc(config.COMPANY_NAMES.get(ticker, ticker))} · 수정종가</div>'
             f'<div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap">'
             f'<span class="ml-title">{esc(ticker)}</span>'
             f'<span style="font-size:22px;font-weight:700">${last_close:,.2f}</span>'
@@ -84,14 +98,22 @@ def kpi_cards(fc: dict, stats: dict) -> str:
     lean = fc.get("lean", "중립")
     cls = {"상승": "ml-up", "하락": "ml-down"}.get(lean, "")
     a5 = stats["aggs"][str(config.MAIN_HORIZON)]
+    confidence = fc.get("confidence") or "확인 필요"
+    if confidence == "참고용(표본 부족)":
+        confidence = "참고용"
+    reason = f'과거 사례 {a5["n"]}건'
+    if stats.get("level", 0) >= 3:
+        reason += " · 반대 방향 포함"
+    elif a5["n"] < config.MIN_SAMPLE:
+        reason += " · 사례 부족"
     return (
         '<div class="ml-kpis">'
-        f'<div class="ml-kpi"><div class="k">전망 방향</div><div class="v {cls}">{esc(LEAN_ARROW.get(lean, lean))}</div>'
-        f'<div class="s">코드 기저율 방향: {esc(stats.get("base_lean"))}</div></div>'
-        f'<div class="ml-kpi"><div class="k">기간</div><div class="v">{config.MAIN_HORIZON}거래일</div>'
-        f'<div class="s">SPY 대비 누적 초과수익률(CAR) 기준</div></div>'
-        f'<div class="ml-kpi"><div class="k">신뢰도</div><div class="v">{esc(fc.get("confidence"))}</div>'
-        f'<div class="s">표본 {a5["n"]}건 · 검색 L{stats.get("level", 0)}</div></div>'
+        f'<div class="ml-kpi"><div class="k">시장 대비 전망</div><div class="v {cls}">{esc(LEAN_ARROW.get(lean, lean))}</div>'
+        f'<div class="s">과거 통계상 방향 · {esc(stats.get("base_lean"))}</div></div>'
+        f'<div class="ml-kpi"><div class="k">분석 기간</div><div class="v">{config.MAIN_HORIZON}거래일</div>'
+        f'<div class="s">기준일 포함 · CAR{config.MAIN_HORIZON}</div></div>'
+        f'<div class="ml-kpi"><div class="k">신뢰도</div><div class="v">{esc(confidence)}</div>'
+        f'<div class="s">{esc(reason)}</div></div>'
         '</div>')
 
 
@@ -106,7 +128,7 @@ def base_rate_table(stats: dict, palette: str = "us") -> str:
         return f'<tr class="{"main" if main else ""}"><td class="l">{name}</td>{cells}</tr>'
 
     def updown(a, h):
-        return f'<span class="ml-up">▲{a["up"]}</span> <span class="ml-down">▼{a["down"]}</span>'
+        return f'<span class="ml-up">{int(a["up"])}</span> / <span class="ml-down">{int(a["down"])}</span>'
 
     def pctcell(key, signed=True):
         def f(a, h):
@@ -121,15 +143,17 @@ def base_rate_table(stats: dict, palette: str = "us") -> str:
         return f
 
     def ci(a, h):
-        return f'{fmt_pct(a.get("ci_lo"))} ~ {fmt_pct(a.get("ci_hi"))}'
+        return f'<span>{fmt_pct(a.get("ci_lo"))}</span> ~ <span>{fmt_pct(a.get("ci_hi"))}</span>'
 
-    rows = (row("상승 / 하락", updown) + row("상승 비율", pctcell("hit", signed=False)) +
+    rows = (row("시장 초과 / 이하", updown) + row("시장 초과 비율", pctcell("hit", signed=False)) +
             row("평균", heat("mean"), main=True) + row("중앙값", heat("median")) + row("90% 신뢰구간", ci))
     return f'<table class="ml-t"><tr><th>지표</th>{head}</tr>{rows}</table>'
 
 
 def similar_table(similar: list[dict], palette: str = "us") -> str:
-    head = ("<tr><th>T0</th><th>사건</th><th>구분</th><th>유사도</th><th>CAR1</th>"
+    has_scores = any(not _isnan(r.get("score")) for r in similar)
+    score_header = "<th>유사도</th>" if has_scores else ""
+    head = (f"<tr><th>기준일</th><th>사건</th><th>구분</th>{score_header}<th>CAR1</th>"
             '<th class="main">CAR5</th><th>CAR20</th><th>비고</th></tr>')
     body = []
     for r in similar:
@@ -138,16 +162,19 @@ def similar_table(similar: list[dict], palette: str = "us") -> str:
             tags.append('<span class="b b-warn" title="다른 사건과 겹침">겹침</span>')
         if not r.get("time_known"):
             tags.append('<span class="b b-gray" title="발표 시각 미상 → CAR1 신뢰도 낮음">시각미상</span>')
-        title = esc(re.sub(r"^\[[^\]]+\]\s*", "", r["title"]))  # 방향은 배지로 보여주므로 접두어 제거
-        link = f'<a href="{esc(r["source_url"])}" target="_blank">{title}</a>' if r.get("source_url") else title
+        title = re.sub(r"^\[[^\]]+\]\s*", "", r["title"])  # 방향은 배지로 보여주므로 접두어 제거
+        link = _link(title, r.get("source_url"))
         if r.get("ret_ticker"):
             link += f' <span class="ml-sub">({esc(r["ret_ticker"])})</span>'
         cells = "".join(
             f'<td style="{heat_style(r.get(f"car{k}"), palette)}">{fmt_pct(r.get(f"car{k}"))}</td>'
             for k in config.HORIZONS)
+        score = "—" if _isnan(r.get("score")) else f'{r["score"]:.2f}'
+        score_cell = f"<td>{score}</td>" if has_scores else ""
         body.append(f'<tr><td class="l">{esc(r["t0"])}</td><td class="l w">{link}</td><td class="l">{badge(r.get("badge"))}</td>'
-                    f'<td>{(r.get("score") or 0):.2f}</td>{cells}<td class="l">{"".join(tags)}</td></tr>')
-    return f'<table class="ml-t">{head}{"".join(body)}</table>' if body else '<div class="ml-sub">유사 사건 없음</div>'
+                    f'{score_cell}{cells}<td class="l">{"".join(tags)}</td></tr>')
+    return (f'<table class="ml-t"><thead>{head}</thead><tbody>{"".join(body)}</tbody></table>'
+            if body else '<div class="ml-sub">유사 사건 없음</div>')
 
 
 def factor_list(items: list[dict], facts: dict, sources: dict) -> str:
@@ -166,9 +193,9 @@ def _extra_refs(refs, text, facts, sources) -> str:
         if rid in shown:
             continue
         if rid in facts:
-            out.append(f'<a class="chip f" href="#fact-{rid}" title="{esc(facts[rid]["label"])}: {esc(facts[rid]["display"])}">{rid}</a>')
+            out.append(f'<a class="chip f" href="#fact-{esc(rid)}" title="{esc(facts[rid]["label"])}: {esc(facts[rid]["display"])}">{esc(rid)}</a>')
         elif rid in sources:
-            out.append(f'<a class="chip s" href="{esc(sources[rid].get("url", ""))}" target="_blank">{rid}</a>')
+            out.append(_link(rid, sources[rid].get("url"), chip=True, title=sources[rid].get("title")))
         else:
             out.append(f'<span class="chip bad">{esc(rid)}?</span>')
     return "".join(out)
@@ -181,7 +208,7 @@ def scenario_cards(scenarios: list[dict], facts: dict, sources: dict, n_sources:
             f'<div class="sc"><div class="c">만약 {render_refs(sc.get("condition", ""), facts, sources)}</div>'
             f'<div class="t">→ {render_refs(sc.get("tendency", ""), facts, sources)}'
             f'{_extra_refs(sc.get("refs"), sc.get("tendency", "") + sc.get("condition", ""), facts, sources)}</div>'
-            f'<div class="f">기간 {sc.get("horizon", 5)}거래일 · 근거 {len(sc.get("refs", []))}개 · 출처 {n_sources}개</div></div>')
+            f'<div class="f">기간 {esc(sc.get("horizon", 5))}거래일 · 근거 {len(sc.get("refs", []))}개 · 전체 출처 {n_sources}개</div></div>')
     return f'<div class="sc-grid">{"".join(cards)}</div>' if cards else '<div class="ml-sub">없음</div>'
 
 
@@ -208,7 +235,7 @@ def sources_panel(sources: dict) -> str:
     for sid in sorted(sources, key=lambda s: int(s[1:])):
         s = sources[sid]
         out.append(f'<div class="src"><div class="d">{esc(sid)} · {esc(s.get("source", ""))} · {esc(s.get("published_at", "")[:10])}</div>'
-                   f'<a href="{esc(s.get("url", ""))}" target="_blank">{esc(s.get("title", ""))}</a>'
+                   f'{_link(s.get("title", ""), s.get("url"))}'
                    f'<div class="x">{esc(s.get("summary", ""))}</div></div>')
     return "".join(out) or '<div class="ml-sub">출처 없음</div>'
 
@@ -218,11 +245,11 @@ def facts_table(facts: dict) -> str:
     for fid in sorted(facts, key=lambda s: int(s[1:])):
         f = facts[fid]
         n_ev = len(f.get("event_ids") or [])
-        rows.append(f'<tr id="fact-{fid}"><td class="l"><b>{fid}</b></td><td class="l">{esc(f["label"])}</td>'
+        rows.append(f'<tr id="fact-{esc(fid)}"><td class="l"><b>{esc(fid)}</b></td><td class="l">{esc(f["label"])}</td>'
                     f'<td>{esc(f["display"])}</td><td class="l ml-sub">{esc(f.get("calc", ""))}'
                     f'{f" · 사건 {n_ev}건" if n_ev else ""}</td></tr>')
-    return ('<table class="ml-t"><tr><th>ID</th><th>항목</th><th>값</th><th>계산 근거</th></tr>'
-            + "".join(rows) + "</table>")
+    return ('<table class="ml-t"><thead><tr><th>ID</th><th>항목</th><th>값</th><th>계산 근거</th></tr></thead>'
+            + "<tbody>" + "".join(rows) + "</tbody></table>")
 
 
 def issues_box(unresolved: list[dict]) -> str:
@@ -233,9 +260,27 @@ def issues_box(unresolved: list[dict]) -> str:
     return f'<div class="banner amber">검증 미통과 항목 (재작성 한도 도달)</div>{li}'
 
 
+def event_detail(q: dict) -> str:
+    """분석에 사용한 사건 속성을 화면용 한국어로 풀어 쓴다."""
+    attrs = q.get("attrs") or {}
+    if q["event_type"] == "fomc":
+        action = ACTION_KO.get(attrs.get("action"), "방향 미확인")
+        phase = {"first": "새 국면", "continuation": "기존 방향 유지"}.get(attrs.get("cycle_position"))
+        return f"금리 {action}" + (f" · {phase}" if phase else "")
+    if q["event_type"] == "earnings":
+        return "주당순이익(EPS) " + SURPRISE_KO.get(attrs.get("surprise_class"), "비교 불가")
+    if q["event_type"] == "export_control":
+        scope = SCOPE_KO.get(attrs.get("scope"), "대상 미확인")
+        direction = DIR_KO.get(attrs.get("direction"), "방향 미확인")
+        named = ", ".join(attrs.get("named_tickers") or []) or "없음"
+        return f"{scope} 규제 {direction} · 직접 언급한 종목 {named}"
+    return ""
+
+
 def query_line(q: dict) -> str:
-    return (f'{esc(TYPE_KO.get(q["event_type"], q["event_type"]))} · {esc(q["ticker"])} · T0 {esc(q["t0"])} · '
-            f'{esc(attrs_ko(q["event_type"], q["attrs"]))}')
+    return " · ".join(esc(v) for v in (
+        TYPE_KO.get(q["event_type"], q["event_type"]), q["ticker"], f'기준일 {q["t0"]}', event_detail(q)
+    ) if v)
 
 
 def level_note(stats: dict) -> str:
@@ -254,6 +299,6 @@ def news_feed(df) -> str:
             out.append(f'<div class="news-g">{esc(d)}</div>')
             cur = d
         tm = (r.get("published_at_utc") or "")[11:16]
-        out.append(f'<div class="news-i"><span class="tm">{esc(tm)}</span><a href="{esc(r["url"])}" target="_blank">'
-                   f'{esc(r["title"])}</a> <span class="so">({esc(r["source"])})</span></div>')
+        out.append(f'<div class="news-i"><span class="tm">{esc(tm)}</span>{_link(r["title"], r["url"])} '
+                   f'<span class="so">({esc(r["source"])})</span></div>')
     return "".join(out)

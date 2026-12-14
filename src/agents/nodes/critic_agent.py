@@ -20,15 +20,15 @@ NODE = "critic_agent"
 def _mock(state: dict) -> dict:
     fr = FactRegistry(state["facts"])
     i = fr.id_of
-    args = [{"text": f"신뢰구간 [{i('ci_lo5')}] ~ [{i('ci_hi5')}]이 넓어 평균만으로 방향을 말하기 어렵습니다.",
+    args = [{"text": f"추정한 평균의 신뢰구간은 [{i('ci_lo5')}]부터 [{i('ci_hi5')}]까지입니다.",
              "refs": [i("ci_lo5"), i("ci_hi5")]},
-            {"text": f"중앙값 [{i('median5')}]이 평균과 다를 수 있어 일부 극단 사례의 영향이 큽니다.",
+            {"text": f"일부 사례가 평균을 크게 바꿀 수 있어 가운데 값인 [{i('median5')}]도 함께 보세요.",
              "refs": [i("median5")]}]
     if i("worst"):
-        args.append({"text": f"최악 사례 [{i('worst')}]처럼 크게 반대로 움직인 경우가 있습니다.", "refs": [i("worst")]})
-    reg = [{"text": f"현재 VIX [{i('VIXCLS_now')}]와 유사 사건 당시 평균 [{i('VIXCLS_then')}]이 다릅니다.",
+        args.append({"text": f"시장을 기준으로 성과가 가장 낮았던 경우는 [{i('worst')}]입니다.", "refs": [i("worst")]})
+    reg = [{"text": f"발표 직전의 시장 변동성 지수(VIX) [{i('VIXCLS_now')}]와 과거 사례 평균 [{i('VIXCLS_then')}]을 비교하세요.",
             "refs": [i("VIXCLS_now"), i("VIXCLS_then")]},
-           {"text": f"현재 금리 [{i('DFF_now')}]와 당시 평균 [{i('DFF_then')}]의 차이로 반응이 달라질 수 있습니다.",
+           {"text": f"발표 직전 금리 [{i('DFF_now')}]와 당시 평균 [{i('DFF_then')}]의 차이로 반응이 달라질 수 있습니다.",
             "refs": [i("DFF_now"), i("DFF_then")]}]
     return {"arguments": args, "regime_differences": reg, "material": False, "material_reason": ""}
 

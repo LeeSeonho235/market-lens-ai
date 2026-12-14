@@ -16,7 +16,7 @@ def css(palette: str = "us", light: bool = False) -> str:
         ("#0f1115", "#171a21", "#1e222b", "#e6e8ec", "#9aa3b2", "#2a2f3a"))
     return f"""
 <style>
-:root {{ --up: rgb({p['up']}); --down: rgb({p['down']}); --upbg: rgba({p['up']},.16); --downbg: rgba({p['down']},.16);
+:root {{ --positive: {"#ff838e" if palette == "kr" else "#52dfae"}; --negative: {"#78adff" if palette == "kr" else "#ff8792"}; --up: rgb({p['up']}); --down: rgb({p['down']}); --upbg: rgba({p['up']},.16); --downbg: rgba({p['down']},.16);
   --bg:{bg}; --panel:{panel}; --panel2:{panel2}; --text:{text}; --muted:{muted}; --line:{line}; --accent:#2dd4bf; --warn:#f59e0b; }}
 .ml-card {{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:12px; }}
 .ml-h {{ font-size:13px; color:var(--muted); letter-spacing:.02em; margin:0 0 8px 0; font-weight:600; text-transform:none; }}
