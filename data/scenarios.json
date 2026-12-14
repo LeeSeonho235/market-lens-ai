@@ -1,0 +1,71 @@
+{
+  "scenarios": [
+    {
+      "id": "nvda_remote_access",
+      "label": "① NVDA × 11/16 원격 접속 수출 규제 (메인)",
+      "ticker": "NVDA",
+      "t0_hint": "2026-11-16",
+      "inject_error": false,
+      "news": [
+        {
+          "title": "BIS Issues Rule Addressing Remote Access to American Super Intelligence Technology",
+          "summary": "The Commerce Department's Bureau of Industry and Security released an interim final rule on remote access to advanced AI chips and servers through data centers in third countries, aligning remote-access controls with existing limits on physical shipments. The rule also adds license requirements for advanced chip exports to Singapore, Malaysia, Thailand, Indonesia and Brazil.",
+          "url": "https://www.bis.gov/press-release/bis-issues-rule-addressing-remote-access-american-super-intelligence-technology",
+          "source": "bis.gov",
+          "published_at": "2026-11-16"
+        },
+        {
+          "title": "Commerce Restricts Remote Access to Advanced Chips",
+          "summary": "Law firm alert: the interim final rule requires a license to export advanced chips to data centers anywhere that provide large amounts of compute to companies headquartered in China, Macau or other D:5 countries; publication in the Federal Register was scheduled for November 19, 2026.",
+          "url": "https://www.pillsburylaw.com/en/news-and-insights/commerce-restricts-remote-access-advanced-chips.html",
+          "source": "pillsburylaw.com",
+          "published_at": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": "nvda_remote_access_inject",
+      "label": "② 같은 사건 + 검증 시연(오류 주입)",
+      "ticker": "NVDA",
+      "t0_hint": "2026-11-16",
+      "inject_error": true,
+      "news_from": "nvda_remote_access"
+    },
+    {
+      "id": "msft_remote_access",
+      "label": "③ MSFT × 같은 사건 (표본 부족 → 검색 확장)",
+      "ticker": "MSFT",
+      "t0_hint": "2026-11-16",
+      "inject_error": false,
+      "news_from": "nvda_remote_access"
+    },
+    {
+      "id": "nvda_h200_ease",
+      "label": "④ NVDA × 2026-01-13 H200 수출 완화 (반대 방향)",
+      "ticker": "NVDA",
+      "t0_hint": "2026-01-13",
+      "inject_error": false,
+      "news": [
+        {
+          "title": "Department of Commerce Revises License Review Policy for Semiconductors Exported to China",
+          "summary": "BIS will review export license applications for the Nvidia H200, AMD MI325X and similar chips on a case-by-case basis, provided certain security requirements are met, instead of a presumption of denial.",
+          "url": "https://bis.gov/press-release/department-commerce-revises-license-review-policy-semiconductors-exported-china",
+          "source": "bis.gov",
+          "published_at": "2026-01-13"
+        }
+      ]
+    },
+    {
+      "id": "fomc_latest",
+      "label": "⑤ 가장 최근 FOMC 결정 × NVDA",
+      "ticker": "NVDA",
+      "auto_latest": "fomc"
+    },
+    {
+      "id": "aapl_earnings_latest",
+      "label": "⑥ AAPL 가장 최근 실적 발표",
+      "ticker": "AAPL",
+      "auto_latest": "earnings"
+    }
+  ]
+}

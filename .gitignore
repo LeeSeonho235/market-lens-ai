@@ -1,0 +1,26 @@
+# 비밀 키
+.env
+
+# 파이썬
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# API 원본 응답(재배포 금지 · 다시 받을 수 있음)
+data/raw/*
+!data/raw/.gitkeep
+
+# 개발용 합성 데이터
+data/synthetic.db
+data/processed/prices_synthetic.csv
+data/backtest_synthetic*.csv
+
+# 실제 DB(data/market_lens.db)와 prices.csv는 커밋해도 됨
+#  → 노트북 2대에서 같은 데모 캐시를 쓰려면 커밋하세요. 원치 않으면 아래 주석 해제
+# data/market_lens.db
+
+.DS_Store
+.idea/
+.vscode/
