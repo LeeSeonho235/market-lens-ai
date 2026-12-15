@@ -151,22 +151,62 @@ def alert(card, settings=None, *, private=False, sample=False):
         if score >= cut
     )
     published = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
-    label = "시연용 샘플 · " if sample else ""
-    parts = [
-        (0, f"{label}{icon} MARKET LENS AI | {level} 뉴스"),
-        (0, _plain(card["title"], 350)),
-        (0, f"{_plain(card['source'], 60)} · {published:%Y-%m-%d %H:%M} KST"),
-        (0, f"중요도 {score}/100 · {_plain(card['kind'], 50)}"),
-    ]
-    if card.get("tickers"):
-        parts.append((3, "관련 종목 · " + _plain(", ".join(card["tickers"]), 100)))
-    stocks = impact_rows(
-        card, settings.holdings, settings.tickers, private=private, limit=5
-    )
-    parts.extend(_details(card, stocks))
-    reasons = _plain(" · ".join(card["reasons"]), 340)
-    parts.append((4, "선정 근거 · " + reasons))
-    return _report(parts, [("🔗 원문 기사 보기", card["url"])], card["url"])
+    label = "시연용 · " if sample else ""
+    header = f"{icon} {label}{level} · {_plain(card['kind'], 28)} · {score}/100"
+    title = _plain(card["title"], 125)
+    status = ""
+    if card.get("provider") == "openai_status":
+        # 상태 공지에 포함된 may는 전망을 뜻하지 않는다.
+        issue = re.fullmatch(r"(?:OpenAI · )?Some (.+?) may not load in ChatGPT", title, re.I)
+        if issue:
+            feature = {"private plugin skills": "비공개 플러그인 기능",
+                       "conversations": "대화", "files": "파일"}.get(issue[1].lower(), issue[1])
+            title = f"ChatGPT에서 일부 {feature} 로딩 오류 가능성"
+        match = re.match(r"^Status:\s*(Identified|Investigating|Monitoring|Resolved)\b",
+                         _plain(card.get("summary"), 80), re.I)
+        if match:
+            status = {"identified": "원인 파악", "investigating": "조사 중",
+                      "monitoring": "경과 관찰 중", "resolved": "복구 완료"}[match[1].lower()]
+    lines = [header, title, ""]
+    sectors = _plain(" · ".join(card.get("sectors", [])[:2]), 46)
+    if sectors:
+        lines.append(sectors)
+    stocks = impact_rows(card, settings.holdings, settings.tickers, private=private, limit=5)
+    history = ""
+    if stocks:
+        lines.append(_plain(stocks[0][1], 115))
+        labels = {symbol: row.split(" · ")[0] for symbol, row in stocks[1:]}
+        others = dict.fromkeys([*card.get("tickers", []), *labels])
+        others.pop(stocks[0][0], None)
+        if others:
+            lines.append(_plain(", ".join(labels.get(t, t) for t in others), 80))
+        history = _history(card, stocks[0][0], compact=True)
+        if history:
+            lines.append(history)
+    elif card.get("tickers"):
+        lines.append("관련 종목 · " + _plain(", ".join(card["tickers"]), 65))
+    else:
+        lines.append("직접 연결된 추적 종목 없음")
+    paths = card.get("paths") or []
+    indicator = (paths[0].get("indicator") if paths else "") or card.get("todo")
+    if status:
+        lines.append("상태 · " + status)
+    elif indicator:
+        lines.append("확인 · " + _plain(indicator, 60))
+    lines.extend(["", f"{_plain(card['source'], 40)} · {published:%m/%d %H:%M} KST"])
+    if any("복수 출처 확인" in reason for reason in card.get("reasons", [])):
+        lines[-1] += " · 복수 출처 확인"
+    if history:
+        lines.append(WARNING)
+    payload = _message(lines, [("원문 보기", card["url"])], article_url=card["url"])
+    buttons = payload["reply_markup"]["inline_keyboard"]
+    buttons[1][0]["text"] = "웹 브리핑"
+    payload["reply_markup"]["inline_keyboard"] = [buttons[0] + buttons[1]]
+    if title:
+        payload["entities"] = [{"type": "bold",
+            "offset": len(header.encode("utf-16-le")) // 2 + 1,
+            "length": len(title.encode("utf-16-le")) // 2}]
+    return payload
 
 
 def digest(cards, total, related, now, settings=None, *, private=False, partial=False):
