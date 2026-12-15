@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import sqlite3
 import time
 from datetime import datetime
 
+import pandas as pd
 import streamlit as st
 
 import config
@@ -72,9 +74,10 @@ def execute(inp, mode):
                 history.pop(next(iter(history)))
             history[fingerprint] = acc
         recent = st.session_state.setdefault("recent", [])
+        status = {"ok": "완료", "error": "실패", "withheld": "보류", "out_of_scope": "분석 범위 밖"}[acc["status"]]
         recent.insert(
             0,
-            f"{datetime.now(D.KST):%H:%M:%S} KST · {inp['ticker']} · {acc['status']} · {len(acc['trace'])}단계",
+            f"{datetime.now(D.KST):%H:%M:%S} KST · {inp['ticker']} · {status} · {len(acc['trace'])}단계",
         )
         del recent[5:]
     st.session_state["next_tab"] = (
@@ -85,7 +88,7 @@ def execute(inp, mode):
 
 try:
     store = load_store()
-except (OSError, RuntimeError, ValueError):
+except (OSError, RuntimeError, ValueError, sqlite3.Error, pd.errors.DatabaseError):
     store = None
     st.error("시장 데이터를 불러오지 못했습니다. DB와 가격 파일을 확인하세요.")
 
@@ -94,21 +97,16 @@ if "brief_input" in st.session_state:
     D.navigate("에이전트 모니터")
 if "next_tab" in st.session_state:
     D.navigate(st.session_state.pop("next_tab"))
-tabs = st.tabs(
-    [
-        "개요",
-        "테크 브리핑",
-        "프로젝트 영향",
-        "금융 분석",
-        "에이전트 모니터",
-        "백테스트",
-        "시연실",
-        "설정",
-    ],
+home, news, project, market, more = st.tabs(
+    ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", D.MORE],
     key="nav",
     on_change="rerun",
 )
-with tabs[7]:
+with more:
+    log, backtest, demos, settings = st.tabs(
+        D.TOOLS, key="tool_page", on_change="rerun"
+    )
+with settings:
     mode_label = st.radio(
         "실행 모드",
         ["데모(캐시 재생)", "라이브(LLM 호출)"],
@@ -129,28 +127,26 @@ if st.session_state.get("last_mode") != mode:
     st.session_state["last_mode"] = mode
     st.session_state.pop("result", None)
     st.session_state.pop("recent", None)
-with tabs[2]:
-    st.caption(
-        "기본 대상은 현재 앱입니다. ZIP은 세션 안에서만 정적으로 분석합니다. 비밀 파일을 제외하고 올려 주세요."
-    )
+with project:
     inv, label = B.inventory_editor()
-with tabs[1]:
+with news:
     cache = {} if demo else B.fetch_items()
     items = pipeline.examples() if demo else feeds.articles(cache)
     edition = pipeline.build(items, profile, inv)
     feedback = storage.feedback()
     cards = pipeline.filtered(edition.cards, "전체", feedback)
     B.briefing(edition.cards, feedback, demo, label)
-with tabs[2]:
+with project:
     B.project_view(inv, label, cards, demo)
-with tabs[3]:
+with market:
     res = st.session_state.get("result")
-    with st.expander("분석 설정과 실행", expanded=not res):
+    with st.expander("다른 사건 분석하기" if res else "분석할 사건 선택", expanded=not res):
         selected, palette = M.controls(mode, store)
     if selected:
         st.session_state["brief_input"] = selected
         st.rerun()
 with header.container():
+    st.session_state["view_palette"] = palette
     st.html(css(palette))
     st.html(config.ROOT / "src/ui/dashboard.css")
     D.brand(mode, *provider_and_model(), store, cache)
@@ -161,23 +157,22 @@ if pending:
     if store is None:
         st.error("시장 DB를 확인하세요.")
     else:
-        with tabs[4]:
+        with log:
             execute(pending, mode)
-with tabs[0]:
+with home:
     D.overview(store, profile, mode, edition.items, cards, feedback, label, cache)
-with tabs[3]:
+with market:
     if res:
-        
         if st.session_state.get("reused"):
             st.caption("같은 사건의 세션 결과 재사용 · 추가 호출 없음")
     M.show(store, mode, palette, res)
-    with st.expander("과거 사건 탐색"):
+    with st.expander("종목별 과거 사건 찾아보기"):
         M.explorer(store, palette)
-with tabs[4]:
+with log:
     monitor.show(res, edition)
-with tabs[5]:
+with backtest:
     M.backtest()
-with tabs[6]:
+with demos:
     if demo:
         B.demos()
     else:
