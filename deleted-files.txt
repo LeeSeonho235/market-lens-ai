@@ -1,0 +1,6 @@
+docs/SCREENSHOTS/project-390.png
+docs/SCREENSHOTS/project.png
+src/briefing/bindings.py
+src/briefing/project.py
+src/briefing/versions.py
+tests/test_project_v2.py
