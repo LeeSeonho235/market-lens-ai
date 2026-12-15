@@ -167,7 +167,7 @@ with tabs[0]:
     D.overview(store, profile, mode, edition.items, cards, feedback, label, cache)
 with tabs[3]:
     if res:
-        st.button("에이전트 기록 보기", on_click=D.navigate, args=("에이전트 모니터",))
+        
         if st.session_state.get("reused"):
             st.caption("같은 사건의 세션 결과 재사용 · 추가 호출 없음")
     M.show(store, mode, palette, res)
