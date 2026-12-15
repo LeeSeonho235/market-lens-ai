@@ -2,7 +2,11 @@ name: Market Lens News
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # 정각 혼잡을 피한다. 예약 시각은 UTC와 KST 모두 매시 같은 분이다.
+    - cron: "3,13,23,33,43,53 * * * *"
+  push:
+    branches: [main]
+    paths: [".github/workflows/news-alerts.yml"]
   workflow_dispatch:
     inputs:
       mode:
@@ -28,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
-      MODE: ${{ inputs.mode || 'monitor' }}
+      MODE: ${{ github.event_name == 'schedule' && 'monitor' || inputs.mode || 'dry-run' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,6 +56,7 @@ jobs:
       - name: Collect and notify
         id: monitor
         env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           NEWS_SETTINGS: ${{ secrets.NEWS_SETTINGS }}
           TELEGRAM_BOT_TOKEN: ${{ env.MODE != 'dry-run' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ env.MODE != 'dry-run' && secrets.TELEGRAM_CHAT_ID || '' }}
