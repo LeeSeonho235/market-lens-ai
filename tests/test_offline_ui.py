@@ -71,14 +71,14 @@ def test_profile_buttons_and_market_button(offline):
     run_one(scenarios.by_id("nvda_remote_access"), "live")
     app = AppTest.from_file(str(config.ROOT / "app.py"), default_timeout=20).run()
     assert not app.exception
-    assert "테크 브리핑" in [tab.label for tab in app.tabs]
+    assert "테크·시장 브리핑" in [tab.label for tab in app.tabs]
 
     def button(label):
         return next(b for b in app.button if b.label == label)
 
-    next(field for field in app.text_input if field.label == "희망 직무").input("개발자")
+    next(field for field in app.text_input if field.label.startswith("추가 관심 기업명")).input("Tesla")
     button("프로필 저장").click().run()
-    assert storage.load_profile().careers == ["개발자"]
+    assert storage.load_profile().companies == ["Tesla"]
     button("읽음").click().run()
     assert "read" in storage.feedback().values()
     button("시장 분석 실행").click().run()
@@ -92,6 +92,7 @@ def test_profile_buttons_and_market_button(offline):
 def test_ui_timeout_does_not_expose_detail(offline, monkeypatch):
     from src.llm import client
 
+    monkeypatch.setattr("src.briefing.feeds.sources", lambda: {})
     monkeypatch.setattr(config, "OFFLINE_DEMO", False)
     monkeypatch.setattr(config, "LLM_PROVIDER", "gemini")
     monkeypatch.setattr(config, "LLM_MODEL", "timeout-model")

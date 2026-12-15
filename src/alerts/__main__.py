@@ -47,11 +47,10 @@ def run(mode):
     stamp = int(now.timestamp())
     if mode == "sample":
         # 시연용: 기록과 무관하게 최근 관련 뉴스 1건을 바로 보낸다.
-        from src.alerts import ranking
         from src.alerts.monitor import public_rows, ranked
 
         rows, _ = sources.collect(backup_checked={})
-        cards = ranked(public_rows(rows, stamp, 0), settings, ranking.inventory(), now)
+        cards = ranked(public_rows(rows, stamp, 0), settings, now)
         if not cards:
             summary("최근 12시간 관련 뉴스 없음")
             return 0

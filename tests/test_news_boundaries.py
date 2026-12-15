@@ -17,7 +17,7 @@ from src.data.calendar import TradingCalendar
 def test_demo_article_only_lists_its_cached_ticker():
     sample = pipeline.examples()[-1]
     profile = Profile(tickers=["AMD", "NVDA"])
-    edition = pipeline.build([sample], profile, None)
+    edition = pipeline.build([sample], profile)
     (card,) = pipeline.filtered(edition.cards, "금융 분석 가능", {})
     assert card["targets"] == ["NVDA"]
     assert "AMD" not in " ".join(card["why"])
@@ -28,7 +28,7 @@ def test_demo_article_only_lists_its_cached_ticker():
 
 def test_no_uncached_ticker_in_demo_count_or_filter():
     profile = Profile(tickers=["AMD"], sectors=["AI"])
-    edition = pipeline.build([pipeline.examples()[-1]], profile, None)
+    edition = pipeline.build([pipeline.examples()[-1]], profile)
     assert not pipeline.filtered(edition.cards, "금융 분석 가능", {})
     assert "NVDA" in edition.cards[0]["hold"]
     assert any("0건" in count for step, count in edition.steps if step == "금융 후보")

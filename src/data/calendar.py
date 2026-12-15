@@ -2,8 +2,8 @@
 
 규칙 (PLAN §6)
 - 거래일 09:30 이전 발표  → 당일
-- 거래일 09:30~16:00 발표 → 당일 (장중 발표)
-- 16:00 이후 또는 휴장일  → 다음 거래일
+- 거래일 09:30~폐장 전 발표 → 당일 (장중 발표)
+- 폐장(통상 16:00, 조기 13:00) 이후 또는 휴장일 → 다음 거래일
 - 발표 시각 모름          → 당일(휴장일이면 다음 거래일), time_known=False
 거래일 목록은 SPY 가격 데이터의 날짜를 그대로 쓴다.
 """
@@ -56,12 +56,24 @@ class TradingCalendar:
         return self.index[-1]
 
 
-def session_from_time(t: time | None) -> str:
+def close_time_et(day: date) -> time:
+    """NYSE 정기 조기 폐장일. 실제 개장 여부는 SPY 거래일 목록으로 별도 확인한다.
+
+    https://www.nyse.com/trade/hours-calendars
+    추수감사절 직후 금요일과 개장한 7월 3일·12월 24일에 적용한다.
+    """
+    thanksgiving_friday = day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
+    if thanksgiving_friday or (day.month, day.day) in {(7, 3), (12, 24)}:
+        return time(13)
+    return CLOSE
+
+
+def session_from_time(t: time | None, day: date | None = None) -> str:
     if t is None:
         return "unknown"
     if t < OPEN:
         return "pre"
-    if t < CLOSE:
+    if t < (close_time_et(day) if day else CLOSE):
         return "intraday"
     return "post"
 
@@ -98,7 +110,7 @@ def align_t0(announced_date, session: str, cal: TradingCalendar) -> tuple[pd.Tim
 
 def align_t0_from_datetime(dt: datetime, cal: TradingCalendar) -> tuple[pd.Timestamp | None, dict]:
     et = to_et(dt)
-    return align_t0(et.date(), session_from_time(et.time()), cal)
+    return align_t0(et.date(), session_from_time(et.time(), et.date()), cal)
 
 
 def nan_if_none(x):

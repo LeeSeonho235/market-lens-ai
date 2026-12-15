@@ -50,12 +50,7 @@ def history(at=NOW):
     return History(started=stamp, checked=stamp)
 
 
-@pytest.fixture
-def quick(monkeypatch):
-    monkeypatch.setattr(monitor.ranking, "inventory", lambda: None)
-
-
-def test_cold_expired_corrupt_cache_and_old_items(tmp_path, quick):
+def test_cold_expired_corrupt_cache_and_old_items(tmp_path):
     path = tmp_path / "state.json"
     send = Mock(return_value=True)
     for contents in (None, "{", history(NOW - timedelta(days=1)).model_dump_json()):
@@ -72,7 +67,7 @@ def test_cold_expired_corrupt_cache_and_old_items(tmp_path, quick):
     send.assert_not_called()
 
 
-def test_story_consolidation_and_fresh_followup(quick):
+def test_story_consolidation_and_fresh_followup():
     row = fed()
     second = sky("Fed cuts interest rates", "rates")
     tracked = dict(row, url=row["url"] + "?utm_source=web&gclid=1#top")
@@ -87,21 +82,21 @@ def test_story_consolidation_and_fresh_followup(quick):
     assert process([followup], DEFAULT, hist, NOW + TEN, send).sent == 1
 
 
-def test_similar_titles_and_distinct_versions(quick):
+def test_similar_titles_and_distinct_announced_prices():
     titles = [
-        "OpenAI removes legacy Responses API version 2 with immediate effect",
-        "OpenAI removes legacy Responses API version 2 with immediate effect!",
-        "OpenAI removes legacy Responses API version 3 with immediate effect",
+        "OpenAI increases API prices by 20% for enterprise customers",
+        "OpenAI increases API prices by 20% for enterprise customers!",
+        "OpenAI increases API prices by 30% for enterprise customers",
     ]
     rows = [sky(title, str(i)) for i, title in enumerate(titles)]
-    assert len(monitor.ranked(rows, DEFAULT, None, NOW)) == 2
+    assert len(monitor.ranked(rows, DEFAULT, NOW)) == 2
     assert (
         monitor.clean_url("https://a.co/p?id=7&utm_campaign=1&fbclid=a#x")
         == "https://a.co/p?id=7"
     )
 
 
-def test_partial_failure_and_retry_after_restart(tmp_path, quick):
+def test_partial_failure_and_retry_after_restart(tmp_path):
     path = tmp_path / "history.json"
     hist = history()
     config = Settings(exclude=("private-choice",))
@@ -119,7 +114,7 @@ def test_partial_failure_and_retry_after_restart(tmp_path, quick):
     assert send.call_count == 3
 
 
-def test_limits_kst_and_new_day(quick):
+def test_limits_kst_and_new_day():
     assert not DEFAULT.allows(89, NOW.replace(hour=23).astimezone(UTC), 0)
     assert not DEFAULT.allows(89, NOW.replace(hour=6, minute=59), 0)
     assert DEFAULT.allows(80, NOW.replace(hour=7), 9)
@@ -142,7 +137,7 @@ def test_limits_kst_and_new_day(quick):
     )
 
 
-def test_digest_after_delay_retry_and_once_per_day(quick):
+def test_digest_after_delay_retry_and_once_per_day():
     end = NOW.replace(hour=8)
     night = end - timedelta(hours=8)
     settings = Settings(morning=True)
@@ -174,7 +169,7 @@ def test_settings_reject_typos(settings):
 
 
 def test_cli_no_secrets_dry_run_and_connection_test(
-    tmp_path, monkeypatch, capsys, quick
+    tmp_path, monkeypatch, capsys
 ):
     path = tmp_path / "run.json"
     monkeypatch.setattr(cli, "HISTORY", path)
@@ -254,7 +249,7 @@ def test_six_bundled_gemini_scenarios(tmp_path, monkeypatch):
 
 
 def test_monitor_reports_actual_trigger_and_preserves_old_cache(
-    tmp_path, monkeypatch, capsys, quick
+    tmp_path, monkeypatch, capsys
 ):
     path = tmp_path / "state.json"
     now = int(datetime.now(UTC).timestamp())

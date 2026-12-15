@@ -14,7 +14,7 @@ KST = ZoneInfo("Asia/Seoul")
 MORE = "더보기"
 TOOLS = ["에이전트 모니터", "백테스트", "시연실", "설정"]
 TERMS = (
-    ("우선 확인", "내가 쓰는 기술과 관련된 지원 종료나 장애 소식입니다. 실제 영향은 버전과 사용 방법에 따라 달라집니다."),
+    ("우선 확인", "뉴스 중요도 80점 이상인 사건입니다. 주가 상승 가능성과는 다른 지표입니다."),
     ("API", "프로그램이 다른 서비스의 기능이나 데이터를 요청하는 방법입니다."),
     ("에이전트", "뉴스 분류, 과거 사례 검색, 검증 등 한 가지 역할을 맡은 처리 단계입니다."),
     ("캐시", "이미 계산해 둔 결과입니다. 같은 요청에 다시 쓸 수 있습니다."),
@@ -35,11 +35,7 @@ PRIORITY = {"P0": "우선 확인", "P1": "영향 가능", "P2": "동향", "P3": 
 
 
 def headline(card):
-    from src.briefing.pipeline import NOTICE
-
-    if card.get("provider") == "example" and card["title"] == NOTICE:
-        return "Pandas 4.0 미만 버전의 CSV 읽기 지원 종료"
-    return card.get("summary_ko") or card["title"]
+    return card.get("fact") or card["title"]
 
 
 def _vector(match):
@@ -105,18 +101,7 @@ def metrics(entries):
 def pill(card):
     level = card["priority"]
     label = PRIORITY.get(level, "참고")
-    return f'<span class="tag {escape(level)}">{label} · {escape(card["kind"])}</span>'
-
-
-def summary(card):
-    if card.get("summary_ko"):
-        return card["summary_ko"]
-    if card.get("provider") == "example":
-        return card.get("summary") or "사용자가 입력한 가상 공지입니다."
-    if card.get("tag"):
-        return f"{card['package']}의 {card['tag']} 릴리스입니다. {card['kind']} 관련 변경은 원문에서 확인하세요."
-    topic = ", ".join(card["tickers"] or card["tools"]) or card["source"]
-    return f"{topic} 관련 {card['kind']} 소식입니다. 제목 기준으로 분류했으며 세부 내용은 원문 확인이 필요합니다."
+    return f'<span class="tag {escape(level)}">{card["score"]}점 · {escape(card["kind"])}</span>'
 
 
 def plot(px, large=False):
@@ -182,74 +167,79 @@ def navigate(target):
     st.session_state["nav"] = target
 
 
-def open_news(choice="전체"):
-    st.session_state["filter"] = choice
-    st.session_state["page" + choice] = 1
-    navigate("테크 브리핑")
+def open_news(choice="전체", key=None):
+    for name in ("trend_sector", "trend_keys", "highlight_article", "article_missing", "expanded_story"):
+        st.session_state.pop(name, None)
+    st.session_state.update(filter=choice, story_page=1, sector_filter="전체 섹터", news_day=None)
+    if key:
+        st.session_state.update(highlight_article=key, expanded_story=key)
+    navigate("테크·시장 브리핑")
 
 
-def open_notice(key):
-    st.session_state["project_notice"] = key
-    navigate("프로젝트 영향")
-
-
-def lead_story(card, label):
-    """기술 근거 전체를 반복하지 않고, 지금 확인할 이유와 다음 행동만 남긴다."""
-    ev = card.get("evidence")
-    title = headline(card)
-    detail = card["interpretation"]
-    action = card["todo"]
-    if ev:
-        version = ev["installed"] or ev["pinned"]
-        package = ev["package"]
-        if ev["affected"] is True and version:
-            detail = f"{label}에서 쓰는 {package} {version} 버전이 공지에 해당합니다."
-            action = "관련 기능을 실제로 쓰는지 확인한 뒤, 새 버전에서 테스트하세요."
-        elif ev["affected"] is False:
-            detail = f"{label}에서 확인한 {package} 버전은 공지 대상에서 벗어납니다."
+def lead_story(card):
+    paths = card["paths"]
+    reason = paths[0]["reason"] if paths else "영향 경로를 확정할 근거가 부족합니다."
+    connection = next((f"{tk} · {value}" for tk, value in card["links"].items()), "관련 관심 종목 미확인")
     return f"""<article class="board feature">
-        <div class="line">{pill(card)}<span class="meta">{escape(card["trust"])}</span></div>
-        <h2 class="lead">{escape(title)}</h2>
-        <div class="desc">{escape(detail)}</div>
-        <div class="action"><b>확인할 일</b><span>{escape(action)}</span></div>
+        <div class="line">{pill(card)}<small>{escape(card.get('source') or '출처 미상')} · {stamp(card.get('published_at_utc'))}</small></div>
+        <h2 class="lead">{escape(headline(card))}</h2>
+        <b class="green">{'　·　'.join(card['sectors']) or '분류 보류'}</b>
+        <div class="desc">{escape(reason)}</div>
+        <div class="analysis">{escape(connection)}</div>
+        <div class="action"><b>다음 확인</b><span>{escape(card['todo'])}</span></div>
     </article>"""
 
 
-def overview(store, profile, mode, items, cards, feedback, label, cache):
+def next_event(demo):
+    from src.economic_calendar import load_events
+    events, _ = (None if demo else st.session_state.get("ml_calendar")) or load_events()
+    now = datetime.now(KST)
+    upcoming = min((e for e in events if e.starts_at > now and e.score >= 80),
+                   key=lambda e: e.starts_at, default=None)
+    if upcoming:
+        html(f"""<div class="board"><div class="line"><b>다음 주요 경제 발표</b>
+            <small>일정 중요도 {upcoming.score}점</small></div>
+            <div class="desc">{escape(upcoming.title)}</div>
+            <span class="green">{upcoming.day:%Y.%m.%d}　{upcoming.time_label} KST</span></div>""")
+    else:
+        st.caption("저장된 주요 발표 일정을 모두 지났습니다. 일정을 갱신하세요.")
+    st.button("경제 일정 보기", on_click=navigate, args=("경제 캘린더",))
+
+
+def overview(store, profile, mode, items, cards, feedback, cache):
     demo = mode == "demo"
-    subtitle = (f"예시 뉴스 {len(items)}건 · 저장된 시세 기준" if demo
-                else "최근 수집한 뉴스와 이전에 저장한 뉴스를 함께 보여줍니다.")
+    subtitle = "예시 뉴스 · 실제 저장 시세" if demo else "수집한 공개 기사 · 일부 출처 지연 가능"
     html(f'<div class="line page-title"><h1>오늘의 브리핑</h1><small>{subtitle}</small></div>')
     metrics([
-        ("나와 관련된 뉴스", f"{len(cards)}건"),
+        ("주요 사건", f"{len(cards)}건"),
+        ("관심 뉴스", f"{sum(c['related'] for c in cards)}건"),
         ("우선 확인", f"{sum(c['priority'] == 'P0' for c in cards)}건"),
-        ("금융 분석 가능", f"{sum(bool(c['targets']) for c in cards)}건"),
     ])
-    main, side = st.columns([1.8, 1], gap="medium")
+    main, side = st.columns([1.7, 1], gap="medium")
     with main:
         if cards:
             lead = cards[0]
-            html(lead_story(lead, label))
+            html(lead_story(lead))
             with st.container(horizontal=True, gap="small"):
-                if lead.get("evidences"):
-                    st.button("프로젝트 근거 보기", type="primary", on_click=open_notice, args=(lead["key"],))
-                st.button("브리핑 전체 보기", type="secondary" if lead.get("evidences") else "primary",
-                          on_click=open_news)
+                st.button("영향과 과거 반응 보기", type="primary", on_click=open_news, args=("전체",lead["key"]))
+                st.button("브리핑 전체 보기", on_click=open_news)
+                st.button("AI 분석 열기", on_click=navigate, args=("AI 종목 분석",))
                 if any(c["targets"] for c in cards):
                     st.button("금융 뉴스 보기", on_click=open_news, args=("금융 분석 가능",))
             others = "".join(
                 f"""<div class="summaryrow"><span class="number">{i:02d}</span><div>
                 <div class="headline">{escape(headline(c))}</div>
-                <small>{escape(c["source"])} · {escape(c["why"][0] if c["why"] else c["kind"])}{" · 읽음" if feedback.get(c["key"]) == "read" else ""}</small></div>
+                <small>{escape(c.get("source") or "출처 미상")} · {escape(' / '.join(c['sectors']) or c['kind'])}{" · 읽음" if feedback.get(c["key"]) == "read" else ""}</small></div>
                 {pill(c)}</div>"""
                 for i, c in enumerate(cards[1:5], 2)
             )
             if others:
                 html(f'<div class="board"><div class="section">함께 볼 소식</div>{others}</div>')
         else:
-            st.info("아직 표시할 소식이 없습니다. 테크 브리핑에서 뉴스와 필터를 확인하세요.")
-            st.button("테크 브리핑 열기", on_click=open_news)
+            st.info("아직 표시할 소식이 없습니다. 테크·시장 브리핑의 수집 기록과 필터를 확인하세요.")
+            st.button("브리핑 전체 보기", on_click=open_news)
     with side:
+        next_event(demo)
         board = watchlist(store, profile)
         if board:
             html(board)
@@ -257,17 +247,9 @@ def overview(store, profile, mode, items, cards, feedback, label, cache):
             if demo:
                 st.write(f"예시 뉴스 {len(items)}건 · 실시간 수집 꺼짐")
             else:
-                st.write(f"이번에 새로 받은 뉴스 {st.session_state.get('new_count', '—')}건")
                 for name, row in cache.items():
                     st.text(f"{name} · {row['status']}")
             if store:
                 st.write(f"과거 사건 {len(store.events)}건 · 수정종가 기준")
-            projects = {
-                name for c in cards for name in c["projects"]
-                if not c["evidence"] or c["evidence"]["affected"] is not False
-            }
-            if any(ev["affected"] is not False for c in cards for ev in c["evidences"]):
-                projects.add(label)
-            st.text("영향을 받을 수 있는 프로젝트  " + (", ".join(sorted(projects)) or "없음"))
             for line in st.session_state.get("recent", [])[:3]:
                 st.text(line)

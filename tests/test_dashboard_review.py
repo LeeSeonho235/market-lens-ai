@@ -24,12 +24,12 @@ def test_demo_has_only_replayable_choices():
 
 
 def test_news_navigation_resets_stale_filters_and_pages(monkeypatch):
-    state = {"filter": "관심 없음", "page전체": 2}
+    state = {"filter": "관심 없음", "story_page": 2}
     monkeypatch.setattr(dashboard.st, "session_state", state)
     dashboard.open_news()
-    assert (state["filter"], state["page전체"], state["nav"]) == ("전체", 1, "테크 브리핑")
-    dashboard.open_notice("some-news")
-    assert (state["nav"], state["project_notice"]) == ("프로젝트 영향", "some-news")
+    assert (state["filter"], state["story_page"], state["nav"]) == ("전체", 1, "테크·시장 브리핑")
+    dashboard.open_news(key="some-news")
+    assert (state["nav"], state["highlight_article"]) == ("테크·시장 브리핑", "some-news")
     dashboard.navigate("에이전트 모니터")
     assert state["nav"] == "더보기" and state["tool_page"] == "에이전트 모니터"
 

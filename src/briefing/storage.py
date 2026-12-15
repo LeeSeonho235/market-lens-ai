@@ -4,33 +4,28 @@ import json
 import sqlite3
 from contextlib import contextmanager
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import config
+from src.briefing.sectors import CLOUD, ROBOT, SECTORS
 
 
 class Profile(BaseModel):
+    # 이전 프로필의 폐기된 키는 읽을 때 무시한다. 저장 전까지 원본은 바꾸지 않는다.
+    model_config = ConfigDict(extra="ignore")
+
     companies: list[str] = Field(default_factory=list)
     tickers: list[str] = Field(default_factory=list)
     sectors: list[str] = Field(default_factory=list)
-    tools: list[str] = Field(default_factory=list)
-    projects: dict[str, list[str]] = Field(default_factory=dict)
-    research: list[str] = Field(default_factory=list)
-    careers: list[str] = Field(default_factory=list)
 
 
 SAMPLE = Profile(
     companies=["NVIDIA", "Tesla", "Microsoft"],
     tickers=["NVDA", "TSLA", "MSFT"],
-    sectors=["AI", "로봇", "스마트팩토리"],
-    tools=["Gemini", "Python", "LangGraph", "Streamlit"],
-    projects={
-        "MARKET LENS AI": ["Gemini", "LangGraph", "Streamlit", "Python"],
-        "FieldMemory AI": ["3DGS", "디지털 트윈"],
-    },
-    research=["3DGS", "디지털 트윈", "Computer Vision"],
-    careers=["AI 엔지니어"],
+    sectors=["반도체", "AI·클라우드", "전기차·배터리"],
 )
+_SECTOR_NAMES = {part.casefold(): name for name in SECTORS for part in name.split("·")}
+_SECTOR_NAMES.update({"스마트팩토리": ROBOT, "인공지능": CLOUD})
 
 
 @contextmanager
@@ -45,6 +40,8 @@ def local_db():
                 CREATE TABLE IF NOT EXISTS feedback(article TEXT PRIMARY KEY, state TEXT);
                 CREATE TABLE IF NOT EXISTS feeds(provider TEXT PRIMARY KEY, attempted INTEGER,
                     succeeded INTEGER, status TEXT, items TEXT);
+                CREATE TABLE IF NOT EXISTS web_polls(provider TEXT, sampled INTEGER,
+                    PRIMARY KEY(provider, sampled));
             """)
             yield con
     finally:
@@ -54,7 +51,13 @@ def local_db():
 def load_profile():
     with local_db() as con:
         row = con.execute("SELECT value FROM profile WHERE id=1").fetchone()
-    return Profile.model_validate_json(row[0]) if row else SAMPLE.model_copy(deep=True)
+    if not row:
+        return SAMPLE.model_copy(deep=True)
+    profile = Profile.model_validate_json(row[0])
+    profile.sectors = list(dict.fromkeys(
+        _SECTOR_NAMES.get(label.strip().casefold(), label) for label in profile.sectors
+    ))
+    return profile
 
 
 def save_profile(profile):
@@ -94,15 +97,28 @@ def reserve(provider, now, interval):
 def finish(provider, attempted, status, items=None):
     with local_db() as con:
         if items:
-            con.execute(
+            update = con.execute(
                 """UPDATE feeds SET status=?, succeeded=?, items=?
                 WHERE provider=? AND attempted=?""",
                 (status, attempted, json.dumps(items, ensure_ascii=False), provider, attempted),
             )
         else:
-            con.execute(
+            update = con.execute(
                 "UPDATE feeds SET status=? WHERE provider=? AND attempted=?", (status, provider, attempted)
             )
+        # 정상 빈 응답([])도 관측이다. 오류(None)와 뒤늦게 끝난 이전 요청은 제외한다.
+        if items is not None and update.rowcount:
+            con.execute("INSERT OR IGNORE INTO web_polls VALUES(?,?)", (provider, attempted))
+            con.execute("DELETE FROM web_polls WHERE sampled <= ?", (attempted - 7200,))
+
+
+def recent_polls(now):
+    """기사의 발행 시각만으로 이전 구간을 관측한 것으로 간주하지 않는다."""
+    with local_db() as con:
+        return con.execute(
+            "SELECT provider, sampled FROM web_polls WHERE sampled > ? AND sampled <= ?",
+            (now - 7200, now),
+        ).fetchall()
 
 
 def feeds():

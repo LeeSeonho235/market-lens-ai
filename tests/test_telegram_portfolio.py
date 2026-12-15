@@ -40,7 +40,7 @@ def profile():
 def test_shared_and_personal():
     s = profile()
     assert s.tracked == ("NVDA", "TSLA")
-    card = monitor.ranking.assess(item(D), s, None, D)
+    card = monitor.ranking.assess(item(D), s, D)
     group = telegram.alert(card, s)["text"]
     assert (
         "NVDA" in group
@@ -66,17 +66,16 @@ def test_holdings_only_match():
         url="https://news.sky.com/story/tesla-release",
     )
     settings = Settings(tickers=(), holdings=("TSLA",), keywords=())
-    card = monitor.ranking.assess(ticker_only, settings, None, D)
+    card = monitor.ranking.assess(ticker_only, settings, D)
     assert card["tickers"] == ["TSLA"] and card["kind"] == "실적"
     assert "인도량" in telegram.alert(card, settings)["text"]
     assert (
-        monitor.ranking.assess(ticker_only, Settings(tickers=(), keywords=()), None, D)
+        monitor.ranking.assess(ticker_only, Settings(tickers=(), keywords=()), D)
         is None
     )
 
 
-def test_overnight_bounds_and_delivery(monkeypatch):
-    monkeypatch.setattr(monitor.ranking, "inventory", lambda: None)
+def test_overnight_bounds_and_delivery():
     s = profile()
     send = Mock(return_value=True)
     end = D.replace(minute=0)
@@ -102,8 +101,7 @@ def test_overnight_bounds_and_delivery(monkeypatch):
     ).digest_sent
 
 
-def test_partial_empty_and_disabled(monkeypatch):
-    monkeypatch.setattr(monitor.ranking, "inventory", lambda: None)
+def test_partial_empty_and_disabled():
     started = int((D - timedelta(hours=1)).timestamp())
     hist = monitor.History(started=started, checked=started)
     send = Mock(return_value=True)
@@ -127,7 +125,6 @@ def test_sample_cli_and_privacy(monkeypatch, chat, private, capsys):
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     send = Mock(return_value=True)
     monkeypatch.setattr(telegram, "send", send)
-    monkeypatch.setattr(monitor.ranking, "inventory", lambda: None)
     monkeypatch.setattr(
         cli.sources,
         "collect",

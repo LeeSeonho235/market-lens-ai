@@ -27,6 +27,7 @@ def test_partial_failure_timeouts_and_rate_limits(monkeypatch):
             raise requests.HTTPError(response=Mock(status_code=429))
         raise requests.Timeout()
 
+    monkeypatch.setattr(sources, "decision_summary", lambda _: "")
     get = Mock(side_effect=fetch)
     monkeypatch.setattr(sources, "_get", get)
     monkeypatch.setattr(sources.time, "sleep", lambda _: None)
@@ -34,10 +35,9 @@ def test_partial_failure_timeouts_and_rate_limits(monkeypatch):
     assert len(rows) == counts.pop("fed") == 1
     assert rows[0]["published_at_utc"] == STAMP
     assert rows[0]["title"] == "Federal Reserve issues FOMC statement"
-    assert counts["LangGraph"] == "HTTP 429"
-    assert counts["GHSA"] == "보류(호출 제한)"
+    assert counts["GHSA"] == "HTTP 429"
     assert counts["SEC TSLA"] == counts["Quotelinks TSLA"] == "시간 초과"
-    assert set(counts.values()) == {"HTTP 429", "시간 초과", "보류(호출 제한)"}
+    assert set(counts.values()) == {"HTTP 429", "시간 초과"}
     assert sum("api.github.com" in c.args[0] for c in get.call_args_list) == 1
 
 
@@ -120,18 +120,63 @@ def test_reviewed_pip_advisories(monkeypatch):
     assert sources.is_live(row) and "pandas >= 2, < 4" in row["summary"]
 
 
-def test_release_repo_and_tag(monkeypatch):
-    data = {
-        "tag_name": "v5.0",
-        "html_url": "https://github.com/pandas-dev/pandas/releases/tag/v5.0",
-        "published_at": STAMP,
-        "body": "* update\n* fix\n* deprecated API",
+def test_cached_package_release_is_not_a_live_source():
+    row = {
+        "title": "Pandas v5.0 release",
+        "provider": "github",
+        "package": "Pandas",
+        "tag": "v5.0",
+        "official": True,
+        "publisher": "pandas-dev",
+        "url": "https://github.com/pandas-dev/pandas/releases/tag/v5.0",
+        "source": "GitHub · pandas-dev/pandas",
+        "published_at_utc": STAMP,
     }
-    monkeypatch.setattr(sources, "_get", lambda _: json.dumps(data))
-    (row,) = sources._release("Pandas")
-    assert sources.is_live(row) and "deprecated API" in row["summary"]
-    assert not sources.is_live(row | {"tag": "v4.9"})
-    assert not sources.is_live(row | {"package": "OpenAI"})
+    assert not sources.is_live(row)
+    assert not sources.is_live(row | {"provider": "ghsa"})
+
+
+def test_only_recent_official_fed_decision_can_add_evidence(monkeypatch):
+    from datetime import datetime
+
+    times = [
+        "Sun, 13 Dec 2026 10:00:00 -0500",
+        "Tue, 15 Dec 2026 10:00:00 -0500",
+        "Tue, 15 Dec 2026 09:00:00 -0500",
+    ]
+    rows = "".join(
+        f"<item><title>Federal Reserve issues FOMC statement</title>"
+        f"<link>{URL}</link><pubDate>{stamp}</pubDate></item>" for stamp in times
+    )
+    rss = f"<rss><channel>{rows}</channel></rss>"
+    monkeypatch.setattr(sources, "_get", lambda _: rss.encode())
+    monkeypatch.setattr(sources.time, "time", lambda: datetime.fromisoformat(STAMP).timestamp())
+    text = "The Committee decided to lower the target range for the federal funds rate by 1/4 percentage point"
+    read = Mock(return_value=text)
+    monkeypatch.setattr(sources, "decision_summary", read)
+    assert [r["summary"] for r in sources._rss("fed")] == ["", text, ""]
+    read.assert_called_once_with(URL)
+    read.side_effect = requests.Timeout()
+    assert all(not r["summary"] for r in sources._rss("fed"))
+    assert read.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "name,url",
+    [
+        ("cisa", "https://www.cisa.gov/news-events/alerts/2026/12/15/example"),
+        ("nist", "https://www.nist.gov/news-events/news/2026/12/example"),
+        ("nass", "https://www.nass.usda.gov/Newsroom/2026/12/example"),
+    ],
+)
+def test_official_feed_metadata_scope(monkeypatch, name, url):
+    rss = f"""<rss><channel><item><title>Updates</title><link>{url}</link>
+      <pubDate>Tue, 15 Dec 2026 10:00:00 -0500</pubDate><description>skip</description>
+    </item></channel></rss>"""
+    monkeypatch.setattr(sources, "_get", lambda _: rss.encode())
+    row, = sources._rss(name)
+    assert sources.is_live(row) and row["summary"] == ""
+    assert not sources.is_live(row | {"url": url.replace(".gov/", ".gov.example/")})
 
 
 def backup_data(ticker):

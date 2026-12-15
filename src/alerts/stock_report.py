@@ -194,14 +194,14 @@ def summary_line(card: dict) -> str:
     return "원문 요지 · " + (snippet[:86] + "…" if len(snippet) > 86 else snippet)
 
 
-def impact_lines(
+def impact_rows(
     card: dict,
     holdings: tuple[str, ...],
     watchlist: tuple[str, ...],
     *,
     private: bool = False,
     limit: int = 3,
-) -> list[str]:
+) -> list[tuple[str, str]]:
     """제목에 직접 언급된 종목을 먼저 표시한다. 관련 근거가 없으면 생략한다."""
     title = _plain(card.get("title"))
     if not title or limit < 1:
@@ -215,22 +215,33 @@ def impact_lines(
         linked = {"인하": _CUT, "인상": _HIKE}.get(move, _RATES)
     elif kind == "반도체 수출 규제":
         linked = _EXPORT
+    # 공통 기사 분석을 거친 카드는 그 결과에 연결된 종목부터 사용한다.
+    # 독립된 캘린더 미리보기는 제목과 기존 업종별 시나리오를 사용한다.
+    connections = card.get("links")
     rows = []
     for ticker in universe:
+        if connections is not None and ticker not in connections:
+            continue
         evidence = _mentions(title, ticker)
+        connection = connections.get(ticker, "") if connections else ""
+        relation, _, reason = connection.partition(" · ")
+        if relation == "직접 언급" and not evidence:
+            evidence = "요약에 직접 언급"
+        point = reason or connection
         if ticker in linked:
             point = linked[ticker]
         elif not evidence:
-            continue
+            if not point:
+                continue
         elif kind == "실적":
             point = _EARNINGS.get(
                 ticker, "매출과 영업이익을 직전 분기 및 회사 전망과 비교하세요."
             )
         elif kind == "미확정":
             point = "실제 시행 여부가 불분명합니다. 회사 공시 전에는 실적 영향을 판단하기 어렵습니다."
-        elif kind in _TOPICS:
+        elif not point and kind in _TOPICS:
             point = "이용 범위와 비용의 변화가 매출이나 이익에 미치는 영향은 아직 불분명합니다."
-        else:
+        elif not point:
             point = "제목만으로 실적에 미치는 영향을 판단하기 어렵습니다. 회사의 후속 공시를 확인하세요."
         label = ""
         if private is True:
@@ -240,4 +251,14 @@ def impact_lines(
         rows.append(
             (not evidence, private is True and ticker not in owned, ticker, line)
         )
-    return [row[-1] for row in sorted(rows)[:limit]]
+    return [(ticker, line) for _, _, ticker, line in sorted(rows)[:limit]]
+
+
+def impact_lines(card, holdings, watchlist, *, private=False, limit=3):
+    """캘린더 등의 문자 전용 미리보기. 전송 시에는 같은 순서의 기호도 사용한다."""
+    return [
+        line
+        for _, line in impact_rows(
+            card, holdings, watchlist, private=private, limit=limit
+        )
+    ]

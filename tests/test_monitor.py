@@ -4,7 +4,7 @@ import config
 from src import scenarios
 from src.agents import graph
 from src.agents.schemas import ReportSummary
-from src.briefing import pipeline, project, storage
+from src.briefing import pipeline, storage
 from src.llm import client, usage
 
 
@@ -66,12 +66,12 @@ def test_private_contact_blocks_live_request(monkeypatch):
     assert "person@" not in str(error.value)
 
 
-def test_edition_filters_real_inventory_and_feedback(tmp_path, monkeypatch):
+def test_edition_filters_sector_criteria_and_feedback(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     items = pipeline.examples()
-    edition = pipeline.build(items, storage.SAMPLE, project.scan())
+    edition = pipeline.build(items, storage.SAMPLE)
     cards = edition.cards
-    assert cards[0]["evidence"]["calls"]
+    assert cards[0]["paths"] and len(cards[0]["reasons"]) == 6
     storage.mark(cards[0]["key"], "hidden")
     storage.mark(cards[1]["key"], "read")
     groups = {

@@ -113,12 +113,12 @@ def show(res, edition):
                 for i, original in enumerate(res["forecast_history"], 1):
                     st.caption(f"{i}차 전망")
                     st.json(original, expanded=False)
-        st.button("금융 결과 보기", on_click=navigate, args=("금융 분석",))
+        st.button("금융 결과 보기", on_click=navigate, args=("AI 종목 분석",))
     else:
         st.info(
             "아직 금융 실행 기록이 없습니다. 브리핑에서 시장 분석이 가능한 기사를 선택하세요."
         )
-        st.button("금융 분석 열기", on_click=navigate, args=("금융 분석",))
+        st.button("금융 분석 열기", on_click=navigate, args=("AI 종목 분석",))
     st.markdown("#### 뉴스를 고른 과정")
     html(
         '<div class="steps">'
@@ -128,11 +128,15 @@ def show(res, edition):
         )
         + "</div>"
     )
-    st.caption(
-        "기사와 등록 정보는 로컬에서 대조합니다. 선택한 심층 분석과 금융 분석에만 모델을 사용합니다. 위 금융 기록과 아래 브리핑 집계는 별개입니다."
-    )
-    if rows := st.session_state.get("insight_usage"):
-        u = totals(rows)
-        st.caption(
-            f"이 세션의 심층 분석 · 요청 {u['calls']}회 · 캐시 {u['cache_hits']}회 · 확인된 토큰 {u['tokens']}개 · {cost(u)}"
-        )
+    st.caption("브리핑 분류는 규칙 기반으로 계산합니다. AI 분석은 사용자가 선택할 때 실행합니다.")
+    st.markdown("#### 과거 반응 검증 기록")
+    logs = st.session_state.get("reaction_log", {})
+    if not logs:
+        st.caption("아직 과거 반응을 조회하지 않았습니다.")
+    for trace in list(logs.values())[-6:]:
+        st.text(f"{trace['ticker']} · {trace['criterion'] or '조건 판정'}")
+        if trace["status"] in ("ok", "empty"):
+            st.caption("reactions · 동일 조건 검색 → 수정종가와 구간 대조 → 기간별 유효 표본 집계")
+            st.text(f"{trace['counts']} · 관측 마감 {trace['cutoff']}")
+        if trace["reason"]:
+            st.caption("보류 · " + trace["reason"])

@@ -7,7 +7,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.alerts import telegram
+from src.alerts import ranking, telegram
+from src.alerts.settings import Settings
+from src.analysis.reactions import reaction_for, reaction_text
 
 NOW = datetime(2026, 12, 15, 23, 0, tzinfo=UTC)
 TOKEN = "1:" + "x" * 35
@@ -26,7 +28,6 @@ CARD = {
     "reasons": ["연준", "공식 발표"],
     "tickers": ["NVDA", "AMD"],
     "todo": "시행일을 확인하세요.",
-    "project": "",
 }
 
 
@@ -47,18 +48,21 @@ def test_alert_kst_buttons_and_levels(score, level):
     ]:
         assert value in msg["text"]
     links = msg["reply_markup"]["inline_keyboard"]
-    assert [row[0]["url"] for row in links] == [CARD["url"], telegram.APP]
+    expected = f"{telegram.APP}/?article={telegram.article_key(CARD['url'])}"
+    assert [row[0]["url"] for row in links] == [CARD["url"], expected]
+    assert len(expected.split("=")[-1]) == 20
 
 
 def test_plain_text_and_size():
     card = dict(
         CARD,
         summary=f"<b>원문</b>\n\u202ehttps://spam.invalid {TOKEN} a@example.org",
-        project="read_csv() · src/test.py:5",
+        sectors=["금융"],
+        paths=[dict(reason="할부 부담", condition="전가율에 따라 다름", indicator="할부 금리")],
         reasons=["🔥" * 5000],
     )
     msg = telegram.alert(card)
-    assert "원문" in msg["text"] and card["project"] in msg["text"]
+    assert "원문" in msg["text"] and "할부 부담" in msg["text"]
     assert all(
         x not in msg["text"] for x in ("<b>", "spam", TOKEN, "a@example", "\u202e")
     )
@@ -159,3 +163,64 @@ def test_no_redirect_or_immediate_retry_on_ambiguous_result(
     assert all(
         x not in captured.out + captured.err + caplog.text for x in (TOKEN, CHAT)
     )
+
+
+def test_single_and_digest_share_real_history_without_portfolio_data():
+    settings = Settings(tickers=("TSLA",), holdings=(), minimum=80, morning=True)
+    statement = "The Committee decided to lower the target range for the federal funds rate by 1/4 percentage point"
+    card = ranking.assess(dict(CARD, summary=statement), settings, NOW)
+    report = reaction_for(card, "TSLA", as_of=NOW)
+    assert report["status"] == "ok"
+    text = reaction_text(report)
+    assert "3/7" in text and "-3.54%" in text
+    single = telegram.alert(card, settings)
+    morning = telegram.digest([card], 1, 1, NOW, settings)
+    for message in single, morning:
+        assert text in message["text"]
+        assert "할부" in message["text"] and "확인 · " in message["text"]
+        assert "금융" in message["text"]
+        assert telegram.WARNING in message["text"]
+        assert "보유" not in message["text"] and "평단" not in message["text"]
+        assert all(
+            "TSLA" not in row[0]["url"]
+            for row in message["reply_markup"]["inline_keyboard"]
+        )
+
+
+def test_optional_history_failure_preserves_source_and_summary(monkeypatch):
+    monkeypatch.setattr(telegram, "reaction_for", Mock(side_effect=OSError("private-path")))
+    payload = telegram.alert(CARD)
+    text = payload["text"]
+    assert "조회 실패" in text and "private-path" not in text
+    assert CARD["title"] in text and "핵심 요약" in text
+    assert payload["reply_markup"]["inline_keyboard"][0][0]["url"] == CARD["url"]
+
+
+def test_digest_highlights_only_the_top_linked_event(monkeypatch):
+    settings = Settings(tickers=("TSLA",), holdings=(), morning=True)
+    get = Mock(return_value=dict(ticker="TSLA"))
+    summary = Mock(side_effect=lambda r, compact: "5일 요약" if compact else "전체 기간")
+    monkeypatch.setattr(telegram, "reaction_for", get)
+    monkeypatch.setattr(telegram, "reaction_text", summary)
+    sectors = ["금융", "유통·소비재"]
+    path = dict(reason="한" * 160, condition="전" * 80, indicator="후" * 60)
+    base = dict(CARD, title=CARD["title"] + "🔥" * 300, paths=[path], sectors=sectors)
+    other = dict(
+        base, title="사용자와 연결되지 않은 사건", links={},
+        url=base["url"].replace("20261215a", "20261214a"),
+    )
+    msg = telegram.digest([other] + [base] * 4, 5, 5, NOW, settings)
+    assert get.call_count == 4
+    assert msg["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith(telegram.article_key(base["url"]))
+    assert msg["text"].count("전체 기간") == 1
+    assert msg["text"].count("5일 요약") == 3
+    assert msg["text"].count("Federal Reserve issues") == 4
+    assert msg["text"].endswith(telegram.WARNING)
+    assert len(msg["text"].encode("utf-16-le")) <= 8192
+    assert len(msg["reply_markup"]["inline_keyboard"]) == 6
+
+
+def test_digest_missing_direction_has_no_claim():
+    message = telegram.digest([CARD], 1, 1, NOW, Settings(tickers=("TSLA",)))
+    assert "방향" in message["text"] and "상승" not in message["text"]
+    assert "조회 실패" not in message["text"]

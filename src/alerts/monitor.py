@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.alerts import ranking, sources, telegram
 from src.alerts.settings import KST, Settings
-from src.analysis.textsim import similarity
+from src.briefing.sectors import independent, same_event
 
 HOUR = 3600
 # 전송은 최근 6시간, 밤사이 요약은 전날 21시부터. 발행 시각이 없는 기사는 쓰지 않는다.
@@ -24,8 +24,6 @@ PUBLIC_FIELDS = (
     "publisher",
     "official",
     "published_at_utc",
-    "package",
-    "tag",
 )
 
 
@@ -96,18 +94,6 @@ def _title(card):
     return " ".join(re.findall(r"\w+|!=|[<>=~]+", card["title"].casefold()))
 
 
-def _same(a, b):
-    if a["event"] and b["event"]:
-        return a["event"] == b["event"]
-    # 유사한 제목이라도 버전·방향·후속 발표가 바뀌면 별건으로 본다.
-    left, right = _title(a), _title(b)
-    guard = r"\d+|[<>=!~]+|강화|완화|인하|인상|후속|정정|추가 발표|revis|correct|follow up|tighten|eas|cut|rais"
-    return (
-        re.findall(guard, left) == re.findall(guard, right)
-        and similarity(left, right) >= 0.86
-    )
-
-
 def _keys(group):
     for card in group:
         for text in (card["url"].rstrip("/"), _title(card), card["event"]):
@@ -115,14 +101,14 @@ def _keys(group):
                 yield hashlib.sha256(text.encode()).hexdigest()
 
 
-def ranked(rows, settings, inv, now):
+def ranked(rows, settings, now):
     groups = []
     for item in rows:
-        card = ranking.assess(item, settings, inv, now)
+        card = ranking.assess(item, settings, now)
         if not card:
             continue
         for group in groups:
-            if _same(group[0], card):
+            if all(same_event(member, card) for member in group):
                 group.append(card)
                 break
         else:
@@ -132,11 +118,8 @@ def ranked(rows, settings, inv, now):
     for group in groups:
         best = max(group, key=lambda c: (c["score"], published(c)))
         # 같은 문구의 전재나 동일 기관의 여러 채널에는 가산하지 않는다.
-        if any(
-            c["publisher"] != best["publisher"] and _title(c) != _title(best)
-            for c in group
-        ):
-            best = ranking.assess(best, settings, inv, now, corroborated=True)
+        if any(independent(best, c) for c in group):
+            best = ranking.assess(best, settings, now, corroborated=True)
         result.append((best, set(_keys(group))))
     return sorted(
         result, key=lambda pair: (pair[0]["score"], published(pair[0])), reverse=True
@@ -172,8 +155,7 @@ def process(
     hist.checked = stamp
     hist.sent = {k: t for k, t in hist.sent.items() if stamp - t < 24 * HOUR}
     hist.rows = public_rows([*hist.rows, *rows], stamp, hist.started if deliver else 0)
-    inv = ranking.inventory()
-    cards = ranked(hist.rows, settings, inv, now)
+    cards = ranked(hist.rows, settings, now)
     report = Report(cold, len(cards))
     ordinary = hist.ordinary
     for card, keys in cards:
@@ -204,7 +186,7 @@ def process(
                 for r in hist.rows
                 if start.timestamp() <= published(r) < end.timestamp()
             ]
-            related = ranked(overnight, settings, inv, now)
+            related = ranked(overnight, settings, now)
             threshold = max(settings.minimum, 90 if settings.urgent_only else 0)
             top = [c for c, _ in related if c["score"] >= threshold][:5]
             if deliver(

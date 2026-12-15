@@ -1,4 +1,6 @@
-# 기준 소스 조사 · d9180cd
+# 이전 기준 소스 조사 · d9180cd
+
+이 파일은 v2 당시의 번들 조사 결과다. 아래 경로·함수와 DB 행 수는 이 조사 시점의 값이다. 현재 구조는 [v2.4 시스템 구조](ARCHITECTURE.md)에 별도로 기록했다.
 
 ## 데이터베이스
 
@@ -66,7 +68,6 @@
 | `src/briefing/__init__.py` | 기술 뉴스 모니터링과 로컬 개인화. |
 | `src/briefing/feeds.py` | 공개 질의만 사용한다. 기사 본문이나 사용자 프로필을 공급자에게 요청하지 않는다. safe_url · utc · date_text · release · parse_feed · blog · gdelt · sources · refresh · articles |
 | `src/briefing/impact.py` | 로컬 후보 선정과 시장 분석 분기. 외부 모델은 명시적으로 선택한 카드만 보조한다. matches · by_topic · market · assess · rank · samples · Insight · analyze |
-| `src/briefing/project.py` | 신뢰하지 않는 프로젝트도 임포트·설치·압축 해제 없이 정적으로만 읽는다. sources · Dependency · Inventory · scan |
 | `src/briefing/storage.py` | 단일 사용자용 로컬 저장소. 금융 DB·수집 원본과 분리한다. Profile · local_db · load_profile · save_profile · mark · feedback · reserve · finish · feeds |
 | `src/data/__init__.py` | 패키지 초기화 |
 | `src/data/alphavantage.py` | Alpha Vantage: 실적 EPS(예상/발표/서프라이즈)와 최근 뉴스. _call · earnings · filings_from_earnings · news_sentiment |
@@ -86,11 +87,11 @@
 | `src/report/render.py` | 다운로드용 HTML 보고서(밝은 테마, 인쇄 가능, 11개 섹션 고정 순서). limitations · actual_html · render |
 | `src/scenarios.py` | 시연 시나리오(data/scenarios.json)를 그래프 입력으로 바꾼다. load · by_id · _auto_news · to_inputs |
 | `src/ui/__init__.py` | 패키지 초기화 |
-| `src/ui/briefing.py` | Streamlit 브리핑 화면. 고정 공개 피드와 로컬 프로필의 경계를 유지한다. split · profile_editor · app_inventory · inventory_editor · stamp · fetch_items · evidence_details · market_button · insight_button · show_card · show |
+| `src/ui/briefing.py` | 당시 Streamlit 브리핑 화면과 로컬 프로필, 기사 선택 및 금융 분석 진입 |
 | `src/ui/components.py` | 화면·HTML 보고서 공용 조각(HTML 문자열을 돌려준다). esc · _isnan · signcls · heat_style · badge · render_refs · ticker_header · kpi_cards · base_rate_table · similar_table · factor_list · _extra_refs · scenario_cards · timeline · sources_panel · facts_table · issues_box · query_line · level_note · news_feed |
 | `src/ui/style.py` | 화면 스타일. 벤치마킹(Perplexity 다크 레이아웃, Yahoo 히트맵 표, Finviz 배지, TradingView 타임라인)을 반영. css |
 | `tests/conftest.py` | 테스트 공용: 임시 폴더에 합성 데이터 DB를 만들고 mock LLM으로 설정한다(네트워크 불필요). synthetic_store |
-| `tests/test_briefing.py` | 실제 계정·사용자 파일과 분리한 브리핑 회귀 검사. local · archive · test_profile_and_feedback · test_interest_is_not_confirmation · test_no_forced_ticker · test_real_announcement_rules · test_dedup_and_cache_on_failure · test_gdelt_seen_not_published · test_rss_and_atom_only_store_metadata · test_official_release · test_local_only_static_analysis · test_minimum_llm_payload · test_briefing_to_finance_and_guard · test_context_without_announcement_does_not_enable_analysis · test_cache_handles_empty_response |
+| `tests/test_briefing.py` | 실제 계정·사용자 파일과 분리한 브리핑 회귀 검사. local · test_profile_and_feedback · test_interest_is_not_confirmation · test_no_forced_ticker · test_real_announcement_rules · test_dedup_and_cache_on_failure · test_gdelt_seen_not_published · test_rss_and_atom_only_store_metadata · test_official_release · test_minimum_llm_payload · test_briefing_to_finance_and_guard · test_context_without_announcement_does_not_enable_analysis · test_cache_handles_empty_response |
 | `tests/test_checks.py` | test_c1_no_false_positive · test_c1_catches_raw_numbers · base_fc · codes · test_clean_forecast_passes · test_c1_c3_injected_sentence · test_c2_unknown_id · test_c4_overconfident · test_c5_contradiction_without_reason · test_c6_overlap_not_mentioned · test_c7_counterexample_not_mentioned · test_c8_c9 |
 | `tests/test_event_study.py` | make_wide · test_car_jump_only_on_t0 · test_incomplete_window_is_nan · test_aggregate_and_labels · test_split_continuity_detects_unadjusted |
 | `tests/test_evidence.py` | test_future_announcement_is_not_a_match · test_equal_comparison_population |
@@ -104,8 +105,7 @@
 ## 데이터 경계와 결함 재현
 
 - 번들 헤드 d9180cd8730edc290f6744b7f24f46095a6f5379를 복제하여 소스 ZIP의 85개 파일과 대조했다. SQLite 읽기 전용 스키마와 행 수는 위와 같다. news, llm_cache, runs, forecasts가 비어 있어 기본 Streamlit 진입만으로 캐시 데모를 실행할 수 없다. offline_demo가 임시 복사본을 채운다. TODO의 실계정 리허설과 데이터 재구축은 완료 기록으로 간주하지 않았다.
-- 공개 공급자별 reserve / finish → URL 및 제목 정규화 → 로컬 단일 프로필과 프로젝트 대조 → 순위 → 선택 전송. 프로필, 읽음 상태와 피드는 별도 SQLite에 남는다. 기존 UI는 매번 ZIP을 파싱하고 기사 중복의 다른 출처를 버린다. 입력과 표시가 app.py에 집중돼 있다.
+- 공개 공급자별 reserve / finish → URL 및 제목 정규화 → 로컬 프로필 대조 → 순위 → 선택 전송. 프로필, 읽음 상태와 피드는 별도 SQLite에 남았다. 당시 화면은 중복 기사의 다른 출처를 버렸고 입력과 표시가 app.py에 집중돼 있었다.
 - 초기 pytest 117건, 모의 캐시 전용 6건 통과. 440건 중 255건 예측, 54.9%, 항상 상승 51.0%, 모멘텀 49.4%로 재계산했다.
-- 빈 프로필로 가상 Pandas <4.0 read_csv 지원 종료를 넣었을 때 버전 3.1.2, app.py 336행이 확인되지만 rank 결과는 비었다. assess의 선정 이유에 evidence가 빠져 있었다. LangGraph versions before 1.0은 비교식 정규식에 없어 None이었다. import pandas as pd 뒤 def shadow(pd) 안의 pd.read_csv()도 파일 전체 별칭 표 때문에 잘못 검출됐다.
 - 뉴스 노드는 기사와 종목에서 사건과 T0를 추출한다. 과거 노드는 T0 이전 표본을 검색하고 관측 완료된 반응, 집계, 사실 ID를 만든다. 전망 노드는 근거 ID를 인용한다. 검증 노드는 C1~C9 및 반론을 검사해 재작성, 재검색, 보류, 발행을 고른다. 보고서 노드는 통과 결과만 저장한다. 오류는 안전한 상태로 반환한다. 이전 trace는 경과시간과 실패 시 API 시도량이 빠져 있었고 실행 이력, 보고서 표시는 중복돼 있었다.
 - 기존 설명의 자동 수집은 열린 세션에서만 동작한다. 기본 README의 가격과 캐시 갱신 지침은 원본을 바꿀 수 있다. 과거 성능 CSV는 버전 관리에서 제외돼 배포 직후 비어 있다. 검증은 실제 사용 계정의 응답 품질을 포함하지 않는다.

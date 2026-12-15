@@ -1,5 +1,6 @@
 """실제 공개 기사만 일반 텍스트로 전달한다. 세션·개인 설정은 읽지 않는다."""
 
+import hashlib
 import json
 import re
 import time
@@ -9,7 +10,8 @@ from http.client import HTTPSConnection
 
 from src.alerts.settings import KST, Settings
 from src.alerts.sources import is_live
-from src.alerts.stock_report import impact_lines, summary_line
+from src.alerts.stock_report import impact_rows, summary_line
+from src.analysis.reactions import reaction_for, reaction_text
 from src.economic_calendar import events
 
 APP = "https://market-lens-ai.streamlit.app"
@@ -24,17 +26,31 @@ def _plain(value, limit):
     text = re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ", text)
     text = re.sub(r"\S+@\S+", "[이메일]", TOKEN.sub("[비공개]", text))
     text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    encoded = text.encode("utf-16-le", errors="replace")
+    if len(encoded) <= 2 * limit:
+        return text
+    return encoded[: 2 * (limit - 1)].decode("utf-16-le", errors="ignore") + "…"
 
 
-def _message(lines, links=()):
+def article_key(url: str) -> str:
+    """공개 기사 URL만 식별한다. 종목과 사용자 설정은 포함하지 않는다."""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
+
+
+def _message(lines, links=(), *, article_url=""):
     text = "\n".join(lines)
     # 넉넉하게 UTF-16 단위 4,096개 이내로 제한하고 이모지 중간에서 자르지 않는다.
     encoded = text.encode("utf-16-le", errors="replace")
     if len(encoded) > 8192:
         text = encoded[:8190].decode("utf-16-le", errors="ignore") + "…"
     buttons = [[{"text": label, "url": url}] for label, url in links]
-    buttons.append([{"text": "📊 MARKET LENS AI 바로가기", "url": APP}])
+    if article_url:
+        buttons.append([{
+            "text": "📊 웹 브리핑에서 기사 찾기",
+            "url": f"{APP}/?article={article_key(article_url)}",
+        }])
+    else:
+        buttons.append([{"text": "📊 MARKET LENS AI 바로가기", "url": APP}])
     return {
         "text": text,
         "link_preview_options": {"is_disabled": True},
@@ -42,11 +58,81 @@ def _message(lines, links=()):
     }
 
 
-def _stock_lines(card, settings, private, limit):
-    items = impact_lines(
-        card, settings.holdings, settings.tickers, private=private, limit=limit
+WARNING = "과거 관측치이며 이번 결과를 보장하지 않음 · 투자 판단 참고용"
+
+
+def _report(parts, links, article_url):
+    """제목·출처·수치·고지를 먼저 확보하고, 넘치면 덜 중요한 문단부터 뺀다."""
+    parts.append((0, "\n" + WARNING))
+    lengths = [len(text.encode("utf-16-le", "replace")) // 2 + 1 for _, text in parts]
+    total = sum(lengths) - 1
+    omitted = set()
+    for i in sorted(range(len(parts)), key=lambda i: (parts[i][0], i), reverse=True):
+        if total <= 4096:
+            break
+        omitted.add(i)
+        total -= lengths[i]
+    return _message(
+        [text for i, (_, text) in enumerate(parts) if i not in omitted],
+        links,
+        article_url=article_url,
     )
-    return ["• " + _plain(line, 119) for line in items]
+
+
+def _history(card, ticker, compact):
+    # 전송 대상에 한해 읽기 전용 집계. 타 종목·반대 방향·예시 결과로 대체하지 않는다.
+    if card.get("kind") not in {"실적", "금리", "반도체 수출 규제"}:
+        return ""
+    try:
+        result = reaction_for(card, ticker)
+        lines = reaction_text(result, compact=compact)
+    except Exception:
+        # 파일 접근 실패 등의 예외 본문에는 로컬 경로가 담길 수 있다.
+        return f"{ticker} 과거 반응 조회 실패 · 원문과 조건부 해석만 제공합니다."
+    # 5건의 제목·출처와 4건의 단축 통계를 함께 표시할 수 있도록 제한한다.
+    if len(lines.encode("utf-16-le", "replace")) > (400 if compact else 1200):
+        return f"{ticker} 과거 반응 · 긴 표는 웹에서 확인하세요."
+    return "\n".join(_plain(line, 600) for line in lines.splitlines())
+
+
+def _details(card, stocks, *, compact=False):
+    """단건과 아침의 첫 종목 관련 사건에는 동일한 상세 결과를 보인다."""
+    out = []
+    excerpt = _plain(card.get("summary"), 180)
+    summary = _plain(summary_line(card), 140)
+    if not compact and summary != _plain(card["title"], 140):
+        out.append((3, "핵심 요약 · " + summary))
+    if not compact and excerpt and excerpt not in summary:
+        out.append((4, "피드 발췌 · " + excerpt))
+    paths = card.get("paths") or []
+    if paths:
+        path = paths[0]
+        sectors = " · ".join(card["sectors"][:3])
+        heading = _plain(sectors, 55)
+        reason = _plain(path["reason"], 80 if compact else 160)
+        out.append((2, f"분야 · {heading}"))
+        out.append((2, f"경로 · {reason}"))
+        if not compact:
+            for extra in paths[1:3]:
+                out.append((4, _plain(f"{extra['sector']} · {extra['horizon']} · {extra['reason']}", 125)))
+    if stocks:
+        out.append((2, "• " + _plain(stocks[0][1], 85 if compact else 130)))
+        if not compact:
+            for _, line in stocks[1:]:
+                out.append((4, "• " + _plain(line, 130)))
+        history = _history(card, stocks[0][0], compact)
+        if history:
+            # 반응 요약은 임의로 숫자 중간을 잘라내지 않는다.
+            out.append((0, history))
+    elif not compact:
+        out.append((2, "추적 종목과 연결할 근거가 부족합니다."))
+    if paths:
+        condition = _plain(path["condition"], 70 if compact else 130)
+        indicator = _plain(path["indicator"], 50 if compact else 100)
+        out.append((3 if compact else 1, f"변수 · {condition}\n확인 · {indicator}"))
+    elif card.get("todo"):
+        out.append((3, "확인 · " + _plain(card["todo"], 120)))
+    return out
 
 
 def alert(card, settings=None, *, private=False, sample=False):
@@ -65,97 +151,68 @@ def alert(card, settings=None, *, private=False, sample=False):
         if score >= cut
     )
     published = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
-    lines = [
-        ("시연용 샘플 · " if sample else "") + f"{icon} MARKET LENS AI | {level} 뉴스",
-        "",
-        _plain(card["title"], 320),
-        f"중요도 {score}/100 · {_plain(card['kind'], 50)}",
+    label = "시연용 샘플 · " if sample else ""
+    parts = [
+        (0, f"{label}{icon} MARKET LENS AI | {level} 뉴스"),
+        (0, _plain(card["title"], 350)),
+        (0, f"{_plain(card['source'], 60)} · {published:%Y-%m-%d %H:%M} KST"),
+        (0, f"중요도 {score}/100 · {_plain(card['kind'], 50)}"),
     ]
     if card.get("tickers"):
-        lines.append("관련 종목 · " + _plain(", ".join(card["tickers"]), 100))
-    lines.extend(["", "핵심 요약", _plain(summary_line(card), 160)])
-    findings = _stock_lines(card, settings, private, 5)
-    if findings:
-        lines.extend(["", "종목별 영향 · 조건부 분석", *findings])
-    else:
-        lines.append("추적 종목과 연결할 직접 근거가 부족합니다.")
-    if card.get("summary"):
-        excerpt = _plain(card["summary"], 360)
-        if excerpt and excerpt not in summary_line(card):
-            lines.extend(["", "📰 원문 발췌", excerpt])
-    reasons = _plain(" · ".join(card["reasons"]), 400)
-    lines.extend(["", "📌 선정 근거 (규칙 기반)", reasons])
-    if card.get("project"):
-        lines.extend(["", "💻 프로젝트 영향", _plain(card["project"], 280)])
-    lines.extend(
-        [
-            "",
-            "🔍 확인할 사항",
-            _plain(card["todo"], 180),
-            "",
-            f"{_plain(card['source'], 100)} · {published:%Y-%m-%d %H:%M} KST",
-        ]
+        parts.append((3, "관련 종목 · " + _plain(", ".join(card["tickers"]), 100)))
+    stocks = impact_rows(
+        card, settings.holdings, settings.tickers, private=private, limit=5
     )
-    lines.append("출처 기반 규칙 분석 · 투자 판단을 위한 참고 자료입니다.")
-    return _message(lines, [("🔗 원문 기사 보기", card["url"])])
+    parts.extend(_details(card, stocks))
+    reasons = _plain(" · ".join(card["reasons"]), 340)
+    parts.append((4, "선정 근거 · " + reasons))
+    return _report(parts, [("🔗 원문 기사 보기", card["url"])], card["url"])
 
 
 def digest(cards, total, related, now, settings=None, *, private=False, partial=False):
     settings = settings or Settings()
     top = cards[:5]
     local = now.astimezone(KST)
-    lines = [
-        "☀️ MARKET LENS AI | 모닝 브리핑",
-        f"{local:%Y년 %m월 %d일 %H:%M} KST",
-        "전날 21:00 ~ 오늘 08:00 · 발행 시각 기준",
-        f"밤사이 수집 {total}건 · 관심 분야 {related}건 · 주요 뉴스 {len(top)}건",
+    parts = [
+        (0, "☀️ MARKET LENS AI | 모닝 브리핑"),
+        (0, f"{local:%Y년 %m월 %d일 %H:%M} KST"),
+        (0, "전날 21:00 ~ 오늘 08:00 · 발행 시각 기준"),
+        (0, f"밤사이 수집 {total}건 · 관심 분야 {related}건 · 주요 뉴스 {len(top)}건"),
     ]
     if partial:
-        lines.append("수집 시작 전 기사는 제외된 부분 리포트입니다.")
-    # 공식 일정표는 네트워크 없이 읽는다. 미래 일정은 발표 결과와 구분한다.
+        parts.append((0, "수집 시작 전 기사는 제외된 부분 리포트입니다."))
+    if not top:
+        parts.append((0, "이번 수집 범위에서 발송 기준을 충족한 뉴스가 없습니다."))
+    if not all(is_live(card) for card in top):
+        raise ValueError("브리핑에 확인되지 않은 기사가 있습니다.")
+    stocks = [
+        impact_rows(card, settings.holdings, settings.tickers, private=private, limit=5)
+        for card in top
+    ]
+    # 순위는 유지하고 설정 종목과 연결되는 최상위 사건 한 건만 자세히 다룬다.
+    featured = next((i for i, rows in enumerate(stocks) if rows), None)
+    links = []
+    for i, card in enumerate(top):
+        at = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
+        source = _plain(card["source"], 36)
+        parts.append((0, f"\n{i + 1}. {card['score']}점 · {at:%m/%d %H:%M} KST · {source}"))
+        parts.append((0, _plain(card["title"], 240)))
+        parts.extend(_details(card, stocks[i], compact=i != featured))
+        links.append((f"🔗 {i + 1}. {source} 원문", card["url"]))
     today = [
         event
         for event in events()
         if event.day == local.date() and event.starts_at >= local
     ]
     if today:
-        lines.extend(["", "오늘 남은 미국 경제 발표 · 한국 시간"])
-        for event in today[:4]:
-            lines.append(f"{event.time_label}  {event.title} · {event.score}점")
-    if not top:
-        lines.extend(["", "이번 수집 범위에서 발송 기준을 충족한 뉴스가 없습니다."])
-    links = []
-    for number, card in enumerate(top, start=1):
-        if not is_live(card):
-            raise ValueError("브리핑에 확인되지 않은 기사가 있습니다.")
-        at = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
-        lines.extend(
-            [
-                "",
-                f"{number}. {_plain(card['kind'], 25)} · {card['score']}점  |  {at:%H:%M} · {_plain(card['source'], 30)}",
-                _plain(card["title"], 133),
-                _plain(summary_line(card), 104),
-            ]
+        calendar = ["\n오늘 남은 미국 경제 발표 · 한국 시간"]
+        calendar.extend(
+            f"{event.time_label}  {event.title} · 일정 중요도 {event.score}점"
+            for event in today[:4]
         )
-        excerpt = _plain(card.get("summary"), 93)
-        if (
-            excerpt
-            and excerpt != _plain(card["title"], 93)
-            and excerpt not in lines[-1]
-        ):
-            lines.append("원문 발췌 · " + excerpt)
-        findings = _stock_lines(card, settings, private, 5 if len(top) <= 2 else 3)
-        if findings:
-            lines.extend(findings)
-        elif card.get("project"):
-            lines.append("프로젝트 영향 · " + _plain(card["project"], 85))
-        else:
-            lines.append("종목 영향을 판단할 근거가 부족합니다.")
-        links.append((f"🔗 {number}. {_plain(card['source'], 36)} 원문", card["url"]))
-    lines.extend(
-        ["", "종목별 영향은 규칙 기반 시나리오입니다. 원문에서 발표 내용을 확인하세요."]
-    )
-    return _message(lines, links)
+        parts.append((2, "\n".join(calendar)))
+    article_url = top[featured or 0]["url"] if top else ""
+    return _report(parts, links, article_url)
 
 
 def test_message(now):

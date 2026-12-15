@@ -1,4 +1,4 @@
-"""고정 공개 피드 전용 수집기. 관심 목록, ZIP, 앱 DB와 사용자 입력을 읽지 않는다."""
+"""고정 공개 피드 전용 수집기. 관심 목록, 앱 DB와 사용자 입력을 읽지 않는다."""
 
 import json
 import re
@@ -13,24 +13,25 @@ import requests
 
 import config
 from src import scenarios
-from src.briefing import feeds, pipeline
+from src.analysis.fed_statement import decision_summary
+from src.briefing import feeds, pipeline, public_feeds
 from src.data import edgar
 
-AGENT = "MarketLensAI/2.2 (+https://github.com/LeeSeonho235/market-lens-ai)"
+AGENT = "MarketLensAI/2.4 (+https://github.com/LeeSeonho235/market-lens-ai)"
 SECONDARY = {"sky", "quotelinks"}
-REPOS = {**feeds.REPOS, "Pandas": "pandas-dev/pandas"}
 RSS = {
+    **public_feeds.RSS,
     "fed": "https://www.federalreserve.gov/feeds/press_monetary.xml",
     "bis": "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",
     "amd": "https://ir.amd.com/news-events/press-releases/rss",
     "nvda": "https://nvidianews.nvidia.com/rss.xml",
     "sky": "https://feeds.skynews.com/feeds/rss/business.xml",
     "google": "https://blog.google/rss/",
-    "python": "https://blog.python.org/rss.xml",
     "openai_status": "https://status.openai.com/feed.rss",
 }
 # 출처 표시, 동일 발행처 식별자, 원문 링크 허용 범위
 ORIGINS = {
+    **public_feeds.ORIGINS,
     "fed": (
         "Federal Reserve",
         "federalreserve.gov",
@@ -49,7 +50,6 @@ ORIGINS = {
     ),
     "sky": ("Sky News Business", "sky.com", "news.sky.com/story/"),
     "google": ("Google Blog", "google.com", "blog.google/"),
-    "python": ("Python Insider", "python.org", "blog.python.org/"),
     "openai_status": ("OpenAI Status", "openai", "status.openai.com/incidents/"),
     "ghsa": ("GitHub Advisory Database", "github", "github.com/advisories/GHSA-"),
 }
@@ -68,20 +68,12 @@ DEMO_TITLES = {row["title"].strip().casefold() for row in pipeline.examples()} |
 }
 
 
-def _origin(provider, url, package):
+def _origin(provider, url):
     if provider in ("sec", "quotelinks"):
         cik = urlsplit(url).path.split("/")[4]
         source = "SEC EDGAR" if provider == "sec" else "Quotelinks · SEC 공시"
         return source, ISSUERS[cik], f"www.sec.gov/Archives/edgar/data/{cik}/"
-    if provider != "github":
-        return ORIGINS[provider]
-    repo = REPOS[package]
-    owner = repo.split("/")[0]
-    return (
-        f"GitHub · {repo}",
-        "google.com" if owner == "googleapis" else owner,
-        f"github.com/{repo}/releases/tag/",
-    )
+    return ORIGINS[provider]
 
 
 def is_live(item):
@@ -91,7 +83,7 @@ def is_live(item):
             return False
         provider = item["provider"]
         url = item["url"]
-        source, publisher, prefix = _origin(provider, url, item.get("package"))
+        source, publisher, prefix = _origin(provider, url)
         link = urlsplit(url)
         stamp = datetime.fromisoformat(item["published_at_utc"])
         return (
@@ -116,17 +108,13 @@ def is_live(item):
             and url.startswith("https://")
             and (link.netloc + link.path).startswith(prefix)
             and not re.search(r"[\x00-\x1f\x7f\\]|(?:^|/)\.\.(?:/|$)", unquote(url))
-            and (
-                provider != "github"
-                or unquote(link.path.split("/tag/")[1]) == item["tag"]
-            )
         )
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
         return False
 
 
 def _get(url):
-    # 피드 안의 링크를 따라가지 않고 압축 해제된 응답의 크기도 제한한다.
+    # 고정된 피드만 조회하고 압축 해제된 응답의 크기도 제한한다.
     headers = {"User-Agent": AGENT}
     if url.startswith(edgar.BASE):
         # 연락처를 다른 피드나 예비 공급자에 보내지 않는다.
@@ -152,19 +140,18 @@ def _get(url):
         data = bytearray()
         for chunk in response.iter_content(16384):
             data.extend(chunk)
-            if len(data) > 1_000_000:
+            if len(data) > (4_000_000 if url == RSS["cisa"] else 1_000_000):
                 raise ValueError("피드 크기 초과")
         return bytes(data)
 
 
 def _plain(text):
-    # 버전 비교식 <4.0 등은 보존한다.
     text = re.sub(r"</?[A-Za-z][^<>]*>", " ", unescape(text[:3000]))
     return " ".join(re.sub(r"[\x00-\x1f\u202a-\u202e\u2066-\u2069]", " ", text).split())
 
 
-def _row(provider, title, url, stamp, summary="", **extra):
-    source, publisher, _ = _origin(provider, url, extra.get("package"))
+def _row(provider, title, url, stamp, summary=""):
+    source, publisher, _ = _origin(provider, url)
     return dict(
         provider=provider,
         source=source,
@@ -174,7 +161,6 @@ def _row(provider, title, url, stamp, summary="", **extra):
         url=url.strip(),
         published_at_utc=feeds.date_text(stamp),
         summary=_plain(summary)[:380],
-        **extra,
     )
 
 
@@ -182,6 +168,7 @@ def _rss(provider):
     data = _get(RSS[provider])
     if b"<!DOCTYPE" in data.upper() or b"\x00" in data:
         raise ValueError("RSS 형식 오류")
+    checked_statement = False
     for entry in ElementTree.fromstring(data).findall("./channel/item")[:50]:
         title = entry.findtext("title") or ""
         url = entry.findtext("link") or ""
@@ -193,33 +180,22 @@ def _rss(provider):
         if provider == "openai_status":
             title = "OpenAI · " + title
             url = url.replace("status.openai.com//", "status.openai.com/")
-        yield _row(provider, title, url, entry.findtext("pubDate"), excerpt)
-
-
-def _release(package):
-    repo = REPOS[package]
-    obj = json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest"))
-    tag = obj["tag_name"]
-    changes = (obj.get("body") or "").splitlines()
-    alerts = [
-        line
-        for line in changes
-        if re.search(
-            r"deprecat|breaking|removed|sunset|security|CVE-\d+", line, re.IGNORECASE
-        )
-    ]
-    excerpt = " / ".join(
-        (alerts or [s for s in changes if s.startswith(("* ", "- "))])[:2]
-    )
-    yield _row(
-        "github",
-        f"{package} {tag} release",
-        obj["html_url"],
-        obj["published_at"],
-        excerpt,
-        package=package,
-        tag=tag,
-    )
+        row = _row(provider, title, url, entry.findtext("pubDate"), excerpt)
+        # 공식 성명 원문만 예외로 조회한다. URL과 시각을 검증한 최근 한 건만,
+        # 과거 문서·제3자 재전재·시연 데이터는 조회 대상에서 제외한다.
+        if (
+            provider == "fed"
+            and not checked_statement
+            and re.fullmatch(r"Federal Reserve issues FOMC statement", row["title"], re.I)
+            and is_live(row)
+            and 0 <= time.time() - datetime.fromisoformat(row["published_at_utc"]).timestamp() <= 43200
+        ):
+            checked_statement = True
+            try:
+                row["summary"] = _plain(decision_summary(row["url"]))[:380]
+            except Exception:  # 연준 본문 오류는 성명 발표 자체의 수집을 막지 않는다.
+                pass
+        yield row
 
 
 def _advisories():
@@ -374,8 +350,7 @@ def _filings(backup_checked):
 
 def collect(*, backup_checked=None) -> tuple[list[dict], dict[str, int | str]]:
     """각 API는 직렬 호출한다. 개별 출처의 실패로 다른 출처를 중단하지 않는다."""
-    github = {pkg: lambda p=pkg: _release(p) for pkg in REPOS}
-    github["GHSA"] = _advisories
+    github = {"GHSA": _advisories}
     rows, status = [], {}
     with ThreadPoolExecutor(max_workers=6) as pool:
         tasks = [

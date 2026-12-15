@@ -11,11 +11,6 @@ NOW = datetime(2026, 12, 15, 6, tzinfo=UTC)
 DEFAULT = Settings()
 
 
-@pytest.fixture(scope="module")
-def inv():
-    return ranking.inventory()
-
-
 def rank(
     title,
     *,
@@ -23,7 +18,6 @@ def rank(
     hours=0,
     official=True,
     corroborated=False,
-    inv=None,
     **fields,
 ):
     item = dict(
@@ -32,7 +26,7 @@ def rank(
         official=official,
         **fields,
     )
-    return ranking.assess(item, settings, inv, NOW, corroborated)
+    return ranking.assess(item, settings, NOW, corroborated)
 
 
 def test_market_score_and_followup():
@@ -74,8 +68,8 @@ def test_freshness(hours, expected):
         "Polars <4.0 read_csv 지원 종료",
     ],
 )
-def test_unrelated_or_low_quality(title, inv):
-    assert rank(title, inv=inv) is None
+def test_unrelated_or_low_quality(title):
+    assert rank(title) is None
 
 
 def test_settings_and_keywords():
@@ -84,46 +78,29 @@ def test_settings_and_keywords():
     assert rank("AVGO reports quarterly results", settings=settings)["tickers"] == [
         "AVGO"
     ]
-    assert rank("Robotics model release", settings=settings)["score"] < 80
+    assert rank("로봇 물류센터 자동화 투자 확대", settings=settings)["related"]
     assert rank("로봇 서비스 종료", settings=settings, summary="humanoid") is None
-    assert rank("New machine learning library")["score"] < 60
+    assert rank("New machine learning library") is None
     assert rank("NVIDIA and Tesla partnership", corroborated=True)["score"] < 60
 
 
-def test_repository_range_and_api_evidence(inv):
-    assert not inv.packages["pandas"].installed
-    item = rank("Pandas <4.0 read_csv 지원 중단", inv=inv)
-    assert item["score"] == 95 and item["kind"] == "지원 변경"
-    assert "3.1.2" in item["project"] and "read_csv() · src/" in item["project"]
-    assert "영향 범위 일치" in item["project"] and "대체 API" in item["todo"]
-    outside = rank("Pandas <3.0 read_csv 지원 중단", inv=inv)
-    assert outside["score"] < 60 and "영향 범위 밖" in outside["project"]
-    unknown = rank("Pandas read_csv breaking change", inv=inv)
-    assert (
-        80 <= unknown["score"] < item["score"]
-        and "적용 여부 미확인" in unknown["project"]
-    )
-    note = rank("Pandas v4.0 release", package="Pandas", tag="v4.0", inv=inv)
-    assert note["score"] < 80 and note["event"] == "release/Pandas/v4.0"
+@pytest.mark.parametrize("title", [
+    "Pandas v4.0 release", "Python update tutorial", "OpenAI API pricing guide",
+    "Pandas read_csv breaking change", "Pandas <4.0 read_csv 지원 중단",
+])
+def test_package_update_and_developer_guides_are_not_market_news(title):
+    assert rank(title, settings=Settings(keywords=("Pandas", "OpenAI", "Python"))) is None
 
 
-def test_security_and_project_evidence_even_if_not_in_keywords(inv):
-    title = "GHSA-xxxx · CVE-2026-12345 · 보안 취약점 · high"
-    advisory = rank(
-        title,
-        summary="pandas <4.0 · read_csv security issue",
-        settings=Settings(keywords=()),
-        inv=inv,
-    )
-    assert advisory["score"] == 95 and advisory["kind"] == "보안"
-    assert "패치" in advisory["todo"] and "read_csv()" in advisory["project"]
-    assert (
-        rank("Pandas patch for CVE-2026-12345", inv=inv)["event"] != advisory["event"]
-    )
-    assert rank(title, summary="unrelated <4.0", inv=inv) is None
+def test_security_incident_linked_to_customers_only():
+    title = "대규모 소프트웨어 보안 사고로 고객 정보 유출, 서비스 중단"
+    selected = rank(title, settings=Settings(tickers=("TSLA",), sectors=("사이버보안",)))
+    assert selected["related"] and "사이버보안" in selected["sectors"]
+    assert "TSLA" not in selected["links"]
+    assert rank(title, settings=Settings(tickers=("TSLA",), keywords=())) is None
 
 
-def test_policy_and_service_notices(inv):
+def test_policy_and_service_notices():
     assert rank("Federal Reserve issues FOMC statement", provider="fed")["score"] == 95
     assert rank("Fed cuts rates")["score"] == 95
     assert (
@@ -133,28 +110,11 @@ def test_policy_and_service_notices(inv):
         )["score"]
         == 95
     )
-    assert rank("OpenAI changes API pricing", inv=inv)["score"] >= 80
-    assert rank("OpenAI API pricing guide", inv=inv)["score"] < 60
-    assert rank("Gemini API deprecation", inv=inv)["score"] >= 80
+    assert rank("OpenAI changes API pricing")["score"] >= 80
     title = "OpenAI · Elevated errors with Responses API background mode"
-    investigating = rank(
-        title, provider="openai_status", summary="Status: Investigating", inv=inv
-    )
-    assert investigating["score"] >= 90 and "OpenAI()" not in investigating["project"]
-    assert (
-        rank(title, provider="openai_status", summary="Status: Resolved", inv=inv)[
-            "score"
-        ]
-        < 80
-    )
-    assert (
-        rank(
-            "OpenAI · Delays opening files in ChatGPT",
-            provider="openai_status",
-            inv=inv,
-        )["project"]
-        == ""
-    )
+    investigating = rank(title, provider="openai_status", summary="Status: Investigating")
+    assert investigating["score"] >= 90
+    assert rank(title, provider="openai_status", summary="Status: Resolved")["score"] < 80
 
 
 def test_sec_and_issuer_are_same_event():

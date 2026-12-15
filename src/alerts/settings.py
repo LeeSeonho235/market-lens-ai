@@ -1,4 +1,4 @@
-"""Actions 전용 설정. Streamlit의 로컬 프로필이나 업로드는 읽지 않는다."""
+"""Actions 전용 설정. Streamlit의 프로필과 별개다."""
 
 from datetime import datetime
 from typing import Annotated
@@ -39,19 +39,8 @@ class Settings(BaseModel):
     def tracked(self) -> tuple[str, ...]:
         return tuple(sorted({t.upper() for t in (*self.tickers, *self.holdings)}))
 
-    keywords: Terms = (
-        "Gemini",
-        "OpenAI",
-        "Python",
-        "Pandas",
-        "Streamlit",
-        "LangGraph",
-        "AI Agent",
-        "머신러닝",
-        "반도체",
-        "금리",
-        "환율",
-    )
+    sectors: Terms = ()
+    keywords: Terms = ("AI", "Gemini", "OpenAI", "반도체", "금리", "환율")
     exclude: Terms = ()
     minimum: int = Field(default=80, ge=0, le=100)
     urgent_only: bool = False

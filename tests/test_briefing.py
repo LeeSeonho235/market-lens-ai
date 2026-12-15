@@ -1,15 +1,12 @@
 """실제 계정·사용자 파일과 분리한 브리핑 회귀 검사."""
 
-import io
-from types import SimpleNamespace
-from zipfile import ZipFile
 
 import pytest
 
 import config
 from src import db, scenarios
 from src.agents import graph
-from src.briefing import feeds, impact, project, storage
+from src.briefing import feeds, impact, pipeline, sectors, storage
 from src.briefing.storage import SAMPLE, Profile
 
 
@@ -19,43 +16,23 @@ def local(tmp_path, monkeypatch):
     return tmp_path
 
 
-def archive(files):
-    buf = io.BytesIO()
-    with ZipFile(buf, "w") as zipfile:
-        for path, text in files.items():
-            zipfile.writestr(path, text)
-    return buf.getvalue()
-
-
 def test_profile_and_feedback(local):
-    batch = impact.samples()
-    assert impact.rank(batch, Profile()) == []
-    cards = impact.rank(batch, SAMPLE)
-    assert cards[0]["priority"] == "P0" and cards[0]["tools"] == ["Gemini"]
-    assert cards[0]["projects"] == ["MARKET LENS AI"]
-    assert not any("iPhone" in r["title"] for r in cards)
-    assert [r["targets"] for r in cards if r["targets"]] == [["NVDA"]]
-    other = Profile(tickers=["AAPL"])
+    batch = pipeline.examples()
+    other = Profile(tickers=["TSLA"], sectors=["금융"])
     storage.save_profile(other)
     assert storage.load_profile() == other
-    (single,) = impact.rank(batch, other)
-    assert "iPhone" in single["title"]
-    storage.mark(single["key"], "read")
-    assert not impact.rank(batch, other, storage.feedback())
-    assert impact.rank(batch, other, storage.feedback(), view="all")
-    storage.mark(single["key"], "hidden")
-    assert not impact.rank(batch, other, storage.feedback(), view="all")
-    assert impact.rank(batch, other, storage.feedback(), view="hidden")
-    storage.mark(single["key"], None)
+    cards = pipeline.build(batch, other).cards
+    chosen = pipeline.filtered(cards, "관심 뉴스", {})
+    assert chosen and any("TSLA" in c["links"] for c in chosen)
+    key = chosen[0]["key"]
+    storage.mark(key, "read")
+    assert chosen[0] not in pipeline.filtered(cards, "읽지 않음", storage.feedback())
+    storage.mark(key, "hidden")
+    assert chosen[0] not in pipeline.filtered(cards, "전체", storage.feedback())
+    assert pipeline.filtered(cards, "관심 없음", storage.feedback()) == chosen[:1]
+    storage.mark(key, None)
     assert not storage.feedback()
-
-
-def test_interest_is_not_confirmation():
-    item = {"title": "Gemini API 지원 종료"}
-    assert impact.assess(item, Profile(research=["Gemini"]))["priority"] == "P2"
-    assert impact.assess(item, Profile(tools=["Gemini"]))["priority"] == "P0"
-    assert impact.assess(item, Profile(tools=["Gem"]))["priority"] == "P3"
-    assert not impact.matches("example applepie", ["Apple"])
+    assert not sectors.matches("example applepie", ["Apple"])
 
 
 @pytest.mark.parametrize(
@@ -71,7 +48,8 @@ def test_interest_is_not_confirmation():
     ],
 )
 def test_no_forced_ticker(title):
-    assert not impact.assess({"title": title}, SAMPLE)["targets"]
+    card = impact.assess({"title": title}, SAMPLE)
+    assert not card or not card["targets"]
 
 
 @pytest.mark.parametrize(
@@ -85,7 +63,8 @@ def test_no_forced_ticker(title):
 def test_real_announcement_rules(title, expected):
     card = impact.assess({"title": title}, SAMPLE)
     assert card["event"] == expected and "NVDA" in card["targets"]
-    assert not impact.assess({"title": title, "package": "Streamlit"}, SAMPLE)["targets"]
+    package = impact.assess({"title": title, "package": "Streamlit"}, SAMPLE)
+    assert not package or not package["targets"]
 
 
 def test_dedup_and_cache_on_failure(local, monkeypatch):
@@ -145,65 +124,6 @@ def test_rss_and_atom_only_store_metadata():
         assert item["title"] == "A" and "private" not in str(item)
     with pytest.raises(ValueError):
         feeds.parse_feed(b"<!DOCTYPE x><rss/>")
-
-
-def test_official_release(monkeypatch):
-    response = SimpleNamespace(
-        raise_for_status=lambda: None,
-        json=lambda: {
-            "html_url": "https://github.com/langchain-ai/langgraph/releases/tag/1.2.3",
-            "tag_name": "1.2.3",
-            "published_at": "2026-12-11T00:00:00Z",
-            "body": "* improve docs\n* deprecate endpoint",
-        },
-    )
-    monkeypatch.setattr(feeds.requests, "get", lambda *a, **k: response)
-    item = feeds.release("LangGraph")
-    assert item["summary"] == "deprecate endpoint"
-    assert impact.assess(item, SAMPLE)["priority"] == "P0"
-
-
-def test_local_only_static_analysis(tmp_path):
-    target = tmp_path / "executed.txt"
-    inv = project.scan(
-        archive(
-            {
-                "requirements-lock.txt": "langgraph==1.3.3",
-                "requirements.txt": "langgraph>=1",
-                "pyproject.toml": '[project]\ndependencies=["pydantic>=2"]',
-                "package.json": '{"dependencies":{"react":"18.2.0"}}',
-                "README.md": "LangGraph",
-                "src/a.py": f"from langgraph.graph import StateGraph as SG\nSG()\nopen({str(target)!r}, 'w')",
-                "../outside.py": "import secrets",
-                "src/bad.py": "def invalid",
-            }
-        )
-    )
-    assert not target.exists() and "secrets" not in inv.packages and inv.skipped == 1
-    assert inv.packages["react"].pinned == "18.2.0" and "pydantic" in inv.packages
-    item = {"title": "LangGraph <1.0.0 StateGraph 지원 종료"}
-    result = inv.match(item)
-    assert result["calls"] == ["StateGraph() · src/a.py:2"] and result["readme"]
-    assert not result["installed"] and result["affected"] is False
-    assert impact.rank([item], SAMPLE, inventory=inv)[0]["priority"] == "P2"
-    assert inv.match({"title": "LangGraph >=1.0.0,<2.0.0 지원 종료"})["affected"] is True
-    assert inv.match({"title": "LangGraph 2.0.0 release"})["affected"] is None
-
-
-def test_minimum_llm_payload(monkeypatch):
-    profile = Profile(projects={"secret-project": ["Gemini"]}, tools=["Gemini", "private-tool"])
-    card = impact.assess({"title": "Gemini API 지원 종료", "provider": "google"}, profile)
-
-    def intercept(task, system, prompt, schema, **options):
-        assert task == "personal_impact" and options["max_attempts"] == 1
-        assert "secret-project" not in prompt and "private-tool" not in prompt
-        assert "project_match" in prompt
-        return SimpleNamespace(data={"summary_ko": "ok"})
-
-    monkeypatch.setattr(impact, "complete_json", intercept)
-    assert impact.analyze(card)["summary_ko"] == "ok"
-    with pytest.raises(ValueError):
-        impact.analyze(dict(card, priority="P2"))
 
 
 def test_briefing_to_finance_and_guard(synthetic_store):
