@@ -153,7 +153,7 @@ with tabs[3]:
 with header.container():
     st.html(css(palette))
     st.html(config.ROOT / "src/ui/dashboard.css")
-    D.brand(mode, *provider_and_model(), store, cache, profile)
+    D.brand(mode, *provider_and_model(), store, cache)
     if config.IS_SYNTHETIC:
         st.warning("합성 데이터 모드 · 실제 시장 수치가 아닙니다.")
 pending = st.session_state.pop("brief_input", None)
