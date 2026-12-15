@@ -14,7 +14,7 @@ on:
         type: choice
         required: true
         default: dry-run
-        options: [dry-run, test, monitor]
+        options: [dry-run, test, monitor, sample]
 
 permissions:
   contents: read
