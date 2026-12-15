@@ -14,7 +14,7 @@ from src.alerts.settings import KST, Settings
 from src.analysis.textsim import similarity
 
 HOUR = 3600
-# 전송은 최근 6시간, 밤사이 요약은 전날 23시부터. 발행 시각이 없는 기사는 쓰지 않는다.
+# 전송은 최근 6시간, 밤사이 요약은 전날 21시부터. 발행 시각이 없는 기사는 쓰지 않는다.
 PUBLIC_FIELDS = (
     "title",
     "summary",
@@ -153,7 +153,15 @@ class Report:
     failed: bool = False
 
 
-def process(rows, settings: Settings, hist: History, now: datetime, deliver=None):
+def process(
+    rows,
+    settings: Settings,
+    hist: History,
+    now: datetime,
+    deliver=None,
+    *,
+    private=False,
+):
     """deliver가 없으면 수집 결과만 평가한다. 성공 응답을 받은 건만 전송 내역에 추가한다."""
     local = now.astimezone(KST)
     stamp = int(now.timestamp())
@@ -177,7 +185,7 @@ def process(rows, settings: Settings, hist: History, now: datetime, deliver=None
         if deliver:
             if cold:
                 break
-            if not deliver(telegram.alert(card)):
+            if not deliver(telegram.alert(card, settings, private=private)):
                 report.failed = True
                 return report
             hist.sent.update(dict.fromkeys(keys, stamp))
@@ -189,7 +197,7 @@ def process(rows, settings: Settings, hist: History, now: datetime, deliver=None
 
     if deliver and settings.morning and local.hour == 8 and hist.briefed != day:
         end = local.replace(minute=0, second=0, microsecond=0)
-        start = end - timedelta(hours=9)
+        start = end - timedelta(hours=11)
         if hist.started < end.timestamp():
             overnight = [
                 r
@@ -199,7 +207,17 @@ def process(rows, settings: Settings, hist: History, now: datetime, deliver=None
             related = ranked(overnight, settings, inv, now)
             threshold = max(settings.minimum, 90 if settings.urgent_only else 0)
             top = [c for c, _ in related if c["score"] >= threshold][:5]
-            if deliver(telegram.digest(top, len(overnight), len(related), now)):
+            if deliver(
+                telegram.digest(
+                    top,
+                    len(overnight),
+                    len(related),
+                    now,
+                    settings,
+                    private=private,
+                    partial=hist.started > start.timestamp(),
+                )
+            ):
                 hist.briefed = day
                 report.digest_sent = True
             else:

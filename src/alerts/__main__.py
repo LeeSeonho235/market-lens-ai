@@ -42,6 +42,8 @@ def run(mode):
     except ValueError:
         summary("NEWS_SETTINGS JSON의 항목명, 자료형과 범위를 확인하세요.")
         return 1
+    # 양수인 개인 대화에서만 보유·관심 구분을 허용한다.
+    private = chat_id.isdecimal() and not dry
     stamp = int(now.timestamp())
     if mode == "sample":
         # 시연용: 기록과 무관하게 최근 관련 뉴스 1건을 바로 보낸다.
@@ -53,7 +55,9 @@ def run(mode):
         if not cards:
             summary("최근 12시간 관련 뉴스 없음")
             return 0
-        ok = deliver(telegram.alert(cards[0][0]))
+        ok = deliver(
+            telegram.alert(cards[0][0], settings, private=private, sample=True)
+        )
         summary("샘플 뉴스 전송 성공" if ok else "샘플 뉴스 전송 실패")
         return int(not ok)
     hist = (
@@ -63,7 +67,7 @@ def run(mode):
     )
     trigger = {
         "schedule": "예약 실행 (schedule)",
-        "workflow_dispatch": "수동 실행",
+        "workflow_dispatch": "외부 API 또는 직접 실행 (workflow_dispatch)",
         "push": "워크플로 변경 점검 (push)",
     }.get(os.getenv("GITHUB_EVENT_NAME"), "로컬 실행")
     summary(f"### {mode} · {trigger} · {now:%Y-%m-%d %H:%M} KST")
@@ -88,7 +92,9 @@ def run(mode):
         summary("모든 출처 수집 실패")
         return 1
     try:
-        report = process(rows, settings, hist, now, None if dry else deliver)
+        report = process(
+            rows, settings, hist, now, None if dry else deliver, private=private
+        )
     finally:
         if not dry:
             hist.save(HISTORY)

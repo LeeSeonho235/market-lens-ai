@@ -7,8 +7,10 @@ from contextlib import closing
 from datetime import datetime
 from http.client import HTTPSConnection
 
-from src.alerts.settings import KST
+from src.alerts.settings import KST, Settings
 from src.alerts.sources import is_live
+from src.alerts.stock_report import impact_lines, summary_line
+from src.economic_calendar import events
 
 APP = "https://market-lens-ai.streamlit.app"
 TOKEN = re.compile(r"[0-9]{1,20}:[A-Za-z0-9_-]{20,100}")
@@ -40,22 +42,17 @@ def _message(lines, links=()):
     }
 
 
-# 분류에 따른 한국어 설명만 표시한다. 원문에 없는 사건의 결과나 수치를 추정하지 않는다.
-IMPACT = {
-    "반도체 수출 규제": "반도체 수출 통제 관련 소식입니다. 적용 지역과 예외에 따라 공급 조건이 달라질 수 있습니다.",
-    "실적": "기업 실적 발표에 관한 소식입니다. 해당 분기의 매출과 이익을 원문에서 확인하세요.",
-    "금리": "미국 연준의 통화정책 관련 소식입니다. 금리 결정과 시행일을 확인하세요.",
-    "장애": "서비스 장애 관련 공지입니다. 해당 기능을 사용한다면 복구 상태를 확인하세요.",
-    "보안": "보안 관련 공지입니다. 영향 범위와 패치 여부를 확인하세요.",
-    "지원 변경": "지원 범위 변경 관련 소식입니다. 구버전 호출이 영향을 받을 수 있습니다.",
-    "요금·한도": "요금이나 한도 관련 소식입니다. 적용 요금제별 비용이 달라질 수 있습니다.",
-    "공개·출시": "신규 공개 또는 출시 관련 소식입니다. 현재 버전과의 호환성을 확인하세요.",
-}
+def _stock_lines(card, settings, private, limit):
+    items = impact_lines(
+        card, settings.holdings, settings.tickers, private=private, limit=limit
+    )
+    return ["• " + _plain(line, 119) for line in items]
 
 
-def alert(card):
+def alert(card, settings=None, *, private=False, sample=False):
     if not is_live(card):
         raise ValueError("실제 피드에서 확인된 뉴스만 전송할 수 있습니다.")
+    settings = settings or Settings()
     score = card["score"]
     icon, level = next(
         (symbol, name)
@@ -69,17 +66,23 @@ def alert(card):
     )
     published = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
     lines = [
-        f"{icon} MARKET LENS AI | {level} 뉴스",
+        ("시연용 샘플 · " if sample else "") + f"{icon} MARKET LENS AI | {level} 뉴스",
         "",
         _plain(card["title"], 320),
         f"중요도 {score}/100 · {_plain(card['kind'], 50)}",
     ]
     if card.get("tickers"):
         lines.append("관련 종목 · " + _plain(", ".join(card["tickers"]), 100))
-    if card["kind"] in IMPACT:
-        lines.extend(["", "💡 규칙 기반 요약", IMPACT[card["kind"]]])
+    lines.extend(["", "핵심 요약", _plain(summary_line(card), 160)])
+    findings = _stock_lines(card, settings, private, 5)
+    if findings:
+        lines.extend(["", "종목별 영향 · 조건부 분석", *findings])
+    else:
+        lines.append("추적 종목과 연결할 직접 근거가 부족합니다.")
     if card.get("summary"):
-        lines.extend(["", "📰 원문 발췌", _plain(card["summary"], 360)])
+        excerpt = _plain(card["summary"], 360)
+        if excerpt and excerpt not in summary_line(card):
+            lines.extend(["", "📰 원문 발췌", excerpt])
     reasons = _plain(" · ".join(card["reasons"]), 400)
     lines.extend(["", "📌 선정 근거 (규칙 기반)", reasons])
     if card.get("project"):
@@ -93,28 +96,65 @@ def alert(card):
             f"{_plain(card['source'], 100)} · {published:%Y-%m-%d %H:%M} KST",
         ]
     )
+    lines.append("출처 기반 규칙 분석 · 투자 판단을 위한 참고 자료입니다.")
     return _message(lines, [("🔗 원문 기사 보기", card["url"])])
 
 
-def digest(cards, total, related, now):
+def digest(cards, total, related, now, settings=None, *, private=False, partial=False):
+    settings = settings or Settings()
     top = cards[:5]
+    local = now.astimezone(KST)
     lines = [
         "☀️ MARKET LENS AI | 모닝 브리핑",
-        f"{now.astimezone(KST):%Y년 %m월 %d일 %H:%M} KST",
-        "",
+        f"{local:%Y년 %m월 %d일 %H:%M} KST",
+        "전날 21:00 ~ 오늘 08:00 · 발행 시각 기준",
         f"밤사이 수집 {total}건 · 관심 분야 {related}건 · 주요 뉴스 {len(top)}건",
     ]
+    if partial:
+        lines.append("수집 시작 전 기사는 제외된 부분 리포트입니다.")
+    # 공식 일정표는 네트워크 없이 읽는다. 미래 일정은 발표 결과와 구분한다.
+    today = [
+        event
+        for event in events()
+        if event.day == local.date() and event.starts_at >= local
+    ]
+    if today:
+        lines.extend(["", "오늘 남은 미국 경제 발표 · 한국 시간"])
+        for event in today[:4]:
+            lines.append(f"{event.time_label}  {event.title} · {event.score}점")
+    if not top:
+        lines.extend(["", "이번 수집 범위에서 발송 기준을 충족한 뉴스가 없습니다."])
     links = []
     for number, card in enumerate(top, start=1):
         if not is_live(card):
             raise ValueError("브리핑에 확인되지 않은 기사가 있습니다.")
-        kind = _plain(card["kind"], 36)
+        at = datetime.fromisoformat(card["published_at_utc"]).astimezone(KST)
         lines.extend(
-            ["", f"{number}. {kind} · {card['score']}점", _plain(card["title"], 180)]
+            [
+                "",
+                f"{number}. {_plain(card['kind'], 25)} · {card['score']}점  |  {at:%H:%M} · {_plain(card['source'], 30)}",
+                _plain(card["title"], 133),
+                _plain(summary_line(card), 104),
+            ]
         )
-        if card.get("project"):
-            lines.append("💻 " + _plain(card["project"], 100))
+        excerpt = _plain(card.get("summary"), 93)
+        if (
+            excerpt
+            and excerpt != _plain(card["title"], 93)
+            and excerpt not in lines[-1]
+        ):
+            lines.append("원문 발췌 · " + excerpt)
+        findings = _stock_lines(card, settings, private, 5 if len(top) <= 2 else 3)
+        if findings:
+            lines.extend(findings)
+        elif card.get("project"):
+            lines.append("프로젝트 영향 · " + _plain(card["project"], 85))
+        else:
+            lines.append("종목 영향을 판단할 근거가 부족합니다.")
         links.append((f"🔗 {number}. {_plain(card['source'], 36)} 원문", card["url"]))
+    lines.extend(
+        ["", "종목별 영향은 규칙 기반 시나리오입니다. 원문에서 발표 내용을 확인하세요."]
+    )
     return _message(lines, links)
 
 

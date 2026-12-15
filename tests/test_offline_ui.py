@@ -2,6 +2,7 @@
 
 import shutil
 import socket
+import sys
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -15,7 +16,18 @@ from src.briefing import storage
 
 @pytest.fixture
 def offline(tmp_path, monkeypatch):
-    def unexpected(*args, **kwargs):
+    original_connect = socket.socket.connect
+
+    def unexpected(sock, address):
+        # Windows asyncio는 내부 깨우기용 socketpair를 루프백 TCP로 구현한다.
+        # 표준 라이브러리의 해당 호출만 허용하고 앱의 직접 연결은 계속 차단한다.
+        if (
+            sys.platform == "win32"
+            and isinstance(address, tuple)
+            and address[0] in {"127.0.0.1", "::1"}
+            and sys._getframe(1).f_code is socket._fallback_socketpair.__code__
+        ):
+            return original_connect(sock, address)
         pytest.fail("외부 연결 시도")
 
     monkeypatch.setattr(socket.socket, "connect", unexpected)

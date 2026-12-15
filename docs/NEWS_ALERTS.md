@@ -1,28 +1,26 @@
-# MARKET LENS AI v2.2 · 텔레그램 뉴스 알림 설정
+# MARKET LENS AI v2.3 · 미국 경제 캘린더와 텔레그램 리포트
 
-컴퓨터를 끄거나 Streamlit 창을 닫아도 GitHub Actions가 공개 피드를 확인합니다. 기본값은 **자동 실행 꺼짐**입니다. 저장소 관리자가 아래 설정을 마쳐야 알림을 받습니다. 봇 하나와 개인 대화방 한 곳을 기준으로 합니다.
+## 1. 변경 파일 적용과 확인
 
-## 1. GitHub에 코드 준비하기
+이 업데이트는 [기준 커밋 80d4659](https://github.com/LeeSeonho235/market-lens-ai/tree/80d4659c27c68e7e25582ad5e4b558931fd21ee8)에 추가합니다. 기존 워크플로를 그대로 사용합니다. 추가 의존성, API 키, 별도 스케줄러는 필요하지 않습니다.
 
-이미 `main`에 v2.2가 있다면 2단계로 이동하세요. 변경 파일 ZIP을 받은 경우 아래 순서로 적용합니다.
+1. 작업용 브랜치나 복사본에서 ZIP을 풉니다. `app.py`가 있는 프로젝트 루트에 같은 경로끼리 합칩니다. 기준 커밋 이후 팀원이 수정한 파일은 차이를 먼저 검토합니다. 기존 DB, 워크플로, 환경 설정은 압축에 포함하지 않았습니다.
+2. 기존 Python 3.12 환경에서 `python -m pytest -q`와 `python -m streamlit run app.py`를 실행합니다. **캘린더**에서 2026년 12월 10일을 누르면 두 발표를 볼 수 있습니다. 90점 필터를 적용하면 FOMC만 남습니다.
+3. **캘린더 → 내 종목 리포트 미리보기**에서 종목과 가상 기사를 선택합니다. 예시 뉴스에서 금리 인상·인하 가정을 바꾸면 같은 종목의 설명이 어떻게 달라지는지 확인할 수 있습니다. 화면에서 텔레그램으로 보내지 않습니다.
+4. 운영 적용 시에는 검토가 끝난 코드를 기본 브랜치에 반영합니다. 이미 봇과 단체방이 연결되어 있으면 2~3절과 연결 정보 재등록을 건너뜁니다. **GitHub용 설정값 표시**에서 만든 세 항목을 기존 `NEWS_SETTINGS` 사본에 합쳐서 저장합니다. 기존 알림 기준, 제외 단어, 야간 설정을 유지하려면 나머지 항목을 지우지 마세요. 아침 리포트는 `"morning": true`로 켭니다. 웹에서 선택한 값은 브라우저 세션에만 유지되며 운영 환경에 자동 반영되지 않습니다.
+5. 배포 후에는 **Actions → Market Lens News**의 `dry-run`으로 수집 결과를 확인할 수 있습니다. `test`는 연결 문구 한 건, `sample`은 가장 관련성 높은 수집 기사 한 건을 **실제로** 보낼 수 있습니다. 정규 발송 여부는 `monitor`의 알림 대상·전송 성공·브리핑 수로 판단합니다. 자동 발송에는 `NEWS_ENABLED=true`가 필요합니다.
 
-1. [저장소](https://github.com/LeeSeonho235/market-lens-ai)에서 `main`의 최근 변경을 확인합니다. 업로드본 기준은 `3a54de9`입니다. 이후에 같은 파일을 수정했다면 변경 내용을 먼저 합칩니다.
-2. ZIP을 풀고 상위 폴더 안으로 들어갑니다. GitHub **Code → Add file → Upload files**에서 `app.py`, `README.md`, `docs`, `scripts`, `src`, `tests`를 함께 끌어 놓습니다. ZIP 자체나 이를 감싼 폴더가 들어가지 않게 합니다. 아래 목록과 경로가 같고 기존 DB가 포함되지 않았는지 확인합니다. 새 브랜치 예시로 `news-v2-2`를 선택하고 **Commit changes**를 누릅니다.
-3. 같은 브랜치의 저장소 첫 화면에서 **Add file → Create new file**을 누릅니다. 이름에 `.github/workflows/news-alerts.yml`을 입력합니다. 슬래시를 입력할 때 폴더가 만들어집니다. 압축을 푼 같은 경로의 파일을 텍스트 편집기로 열어 내용 전체를 붙여넣고 커밋합니다. 숨김 파일은 Windows 탐색기 **보기 → 표시 → 숨긴 항목**, macOS Finder **⌘ + Shift + .** 으로 표시합니다. 폴더가 이미 있다면 그 안에서 **Upload files**로 YAML 파일만 추가해도 됩니다. 파일 뒤에 `.txt`가 붙지 않게 합니다.
-4. **Pull requests → New pull request**에서 대상 `main`과 위 브랜치를 선택하고 아래 16개 파일의 변경을 검토한 뒤 병합합니다. 권한이 없으면 저장소 관리자에게 업로드 또는 병합을 요청합니다. 관리자 검토를 거치기 전에는 Secrets를 넣지 마세요.
+### 일정과 중요도
 
-권장 커밋 메시지
+- 2026년 12월 16일 기준 미국 주요 발표 140건을 한국 시각으로 수록했습니다. [연준 회의 일정](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm), [2027년 변경 공지](https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm), [BLS 2026](https://www.bls.gov/schedule/2026/home.htm)·[2027](https://www.bls.gov/schedule/2027/home.htm), [BEA](https://www.bea.gov/news/schedule)를 참고했습니다. 미국 동부의 서머타임을 적용하며 발표가 한국에서 다음 날이면 다음 날짜에 표시합니다.
+- FOMC 90, CPI 88, PCE 86, 고용보고서 85점은 앱에서 정한 우선순위입니다. 시장 변동 확률이나 출처 기관의 평가를 뜻하지 않습니다. 아래 6절의 뉴스 알림 점수는 기사별로 따로 계산합니다. 캘린더 자체는 발표 직전 알림을 보내지 않습니다.
+- 2027년 금리 결정 시각은 예상치입니다. GDP·PCE는 2026년 12월 23일 발표분만 수록했습니다. 라이브에서 **BLS 갱신**을 누르면 지원하는 통계 5종을 해당 세션에 반영하며, 실패 시 내장 일정과 기준일을 보여줍니다. 연준·BEA와 텔레그램의 오늘 일정은 내장 자료를 사용합니다. 일정 변경과 수록 기간 연장 시 `src/economic_calendar.py`의 기준일과 표를 검토하세요.
 
-```text
-feat: v2.2 무료 24시간 뉴스 모니터링 및 텔레그램 알림 추가
-```
+### 리포트 해석과 공개 범위
 
-| 구분 | 경로 |
-|---|---|
-| 수정 | `app.py`, `README.md`, `scripts/check_ui.py` |
-| 신규 | `.github/workflows/news-alerts.yml`, `docs/NEWS_ALERTS.md` |
-| 신규 · src/alerts/ | `__init__.py`, `__main__.py`, `settings.py`, `sources.py`, `ranking.py`, `monitor.py`, `telegram.py` |
-| 신규 · tests/ | `test_alert_monitor.py`, `test_alert_ranking.py`, `test_alert_sources.py`, `test_alert_telegram.py` |
+- 한 봇이 한 대화방에 공통 설정 하나를 적용합니다. 단체방에서는 보유·관심 구분을 지우고 종목명을 표시합니다. 공유해도 되는 종목만 넣으세요. 개인 대화에서는 두 범주를 표시합니다. 계좌 수량이나 평단을 입력할 필요가 없습니다.
+- 원문 제목과 피드 발췌에서 확인한 사실, 종목별 조건부 해석, 확인할 지표와 출처를 구분합니다. NVDA·AMD·AAPL·MSFT·TSLA를 대상으로 금리와 실적 영향을 설명하고, 반도체 수출 통제는 NVDA·AMD에 연결합니다. 연준 성명에서 인상·인하 문구가 분명할 때만 해당 방향의 시나리오를 적용합니다. 직접 언급을 우선하고, 연결 근거가 부족한 종목에는 억지로 설명을 붙이지 않습니다. 기사 전문을 읽는 LLM이나 주가 예측 모델은 사용하지 않습니다.
+- 해석 참고 자료는 [연준 통화정책 전달 경로](https://www.federalreserve.gov/monetarypolicy/monetary-policy-what-are-its-goals-how-does-it-work.htm), [테슬라 연차 보고서](https://www.sec.gov/Archives/edgar/data/1318605/000162828026003952/tsla-20251231.htm), [엔비디아 연차 보고서](https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm)입니다.
 
 ## 2. 휴대폰에 텔레그램 설치 및 봇 만들기
 
@@ -73,7 +71,7 @@ except Exception:
 | 이름 | 넣을 값 |
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | BotFather가 발급한 토큰 |
-| `TELEGRAM_CHAT_ID` | 본인의 대화방 번호 |
+| `TELEGRAM_CHAT_ID` | 수신할 개인 또는 단체 대화방 번호(단체방은 음수 부호 유지) |
 | `NEWS_SETTINGS` | 선택 사항. 아래 JSON을 수정해 넣습니다. 생략하면 기본값을 씁니다. |
 | `SEC_USER_AGENT` | SEC 직접 조회 시 권장합니다. `MarketLensAI 이름 연락용이메일` 형식으로 영문 이름 또는 조직명과 본인이 관리하는 실제 이메일을 한 줄로 입력하세요. 이 연락처는 SEC에만 전달됩니다. |
 
@@ -81,9 +79,9 @@ except Exception:
 4. 휴대폰으로 **연결 테스트를 한 번 받고 싶을 때만** 같은 메뉴에서 `test`를 선택합니다. 연결 확인 메시지 한 건을 보내며 실제 뉴스는 수집하지 않습니다. 이 모드는 예약을 꺼도 직접 실행할 수 있습니다.
 5. 자동 실행에 동의하면 **Settings → Secrets and variables → Actions → Variables → New repository variable**에서 `NEWS_ENABLED`를 만들고 값에 `true`를 입력합니다. 일반 변수에는 토큰을 저장하지 마세요.
 6. 예약은 `main`에서 매시 03·13·23·33·43·53분에 실행되도록 설정했습니다. 첫 예약을 기다리지 않고 시작하려면 `monitor`를 수동 실행합니다. 최초 정규 실행은 시작 시각만 기록합니다. 이후 발행된 기사부터 조건을 만족하면 실제 전송합니다.
-7. **Actions → Market Lens News → 최근 실행 → Summary**에서 KST 시각, 출처별 수집 건수와 실패, 관련 사건, 알림 대상 및 전송 성공 수를 봅니다. 다음 예약 실행의 이벤트가 **schedule**인지 확인하세요. 녹색 표시는 실행 성공을 뜻하며, 전송 성공 건수는 별도로 표시됩니다.
+7. **Actions → Market Lens News → 최근 실행 → Summary**에서 KST 시각, 출처별 수집 건수와 실패, 관련 사건, 알림 대상 및 전송 성공 수를 봅니다. GitHub 자체 예약은 **schedule**, API와 화면에서 요청한 실행은 **workflow_dispatch**로 기록됩니다. 외부 예약을 쓰는 경우 여러 monitor의 시작 시각과 외부 서비스의 호출 기록을 함께 대조하세요. 녹색 표시는 실행 성공을 뜻하며, 전송 성공 건수는 별도로 표시됩니다.
 
-**예약 여부 확인**은 [예약 실행 목록](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml?query=event%3Aschedule)에서 합니다. `NEWS_ENABLED=true` 상태에서 `main`의 워크플로 파일을 변경하면 `push`로 수집 점검만 실행합니다. 이때 텔레그램 인증정보를 전달하지 않고 이력도 바꾸지 않습니다. 이후 **schedule**로 시작한 `monitor`가 완료되고 수집 건수가 표시돼야 예약 수집이 확인됩니다. 직전 정규 실행 이력이 복원되면 지난 시간도 표시합니다. 30분 이상이면 실행 간격을 확인하라는 문구가 나옵니다.
+**GitHub 자체 예약 여부 확인**은 [예약 실행 목록](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml?query=event%3Aschedule)에서 합니다. `NEWS_ENABLED=true` 상태에서 `main`의 워크플로 파일을 변경하면 `push`로 수집 점검만 실행합니다. 이때 텔레그램 인증정보를 전달하지 않고 이력도 바꾸지 않습니다. 이후 **schedule**로 시작한 `monitor`가 완료되고 수집 건수가 표시돼야 예약 수집이 확인됩니다. 직전 정규 실행 이력이 복원되면 지난 시간도 표시합니다. 30분 이상이면 실행 간격을 확인하라는 문구가 나옵니다.
 
 **중지와 재개**는 `NEWS_ENABLED` 값을 `false`와 `true`로 바꿉니다. 이미 진행 중인 실행은 Actions에서 직접 취소합니다. 수동 테스트까지 막으려면 워크플로 화면의 **… → Disable workflow**를 사용합니다. 다시 켤 때는 **Enable workflow**와 변수 값을 모두 확인하세요.
 
@@ -93,6 +91,7 @@ except Exception:
 
 ```json
 {
+  "holdings": [],
   "tickers": ["NVDA", "TSLA", "AAPL", "MSFT", "AMD"],
   "keywords": ["Gemini", "OpenAI", "Python", "Pandas", "Streamlit", "LangGraph", "AI Agent", "머신러닝", "반도체", "금리", "환율"],
   "exclude": [],
@@ -105,11 +104,11 @@ except Exception:
 }
 ```
 
-- `tickers`는 종목 기호입니다. 기본 5개는 회사명과 한글 별칭도 인식합니다. 추가 종목은 제목에서 해당 기호를 찾습니다. 회사명도 원하면 `keywords`에 추가하세요. 설정으로 수집 출처가 늘어나지는 않습니다.
+- `holdings`는 보유 종목(기본 빈 목록), `tickers`는 관심 종목입니다. 예시로 `{"holdings":["NVDA"],"tickers":["TSLA"],"morning":true}`를 기존 설정에 병합합니다. 종목 기호를 각각 최대 50개 지정할 수 있습니다. 기본 5개는 회사명과 한글 별칭도 인식합니다. 추가 종목은 제목에서 해당 기호를 찾습니다. 회사명도 원하면 `keywords`에 추가하세요. 설정으로 수집 출처가 늘어나지는 않습니다.
 - `keywords`는 기술과 관심 주제, `exclude`는 우선 제외할 단어입니다. 목록마다 50개까지, 단어당 1~60자입니다. 명시한 버전이나 호출 위치가 저장소에 연결되면 관심 목록 밖의 기술도 후보가 됩니다.
 - `minimum`은 0~100 정수입니다. `urgent_only`가 참이면 최소 90점입니다. `daily_limit`은 한국 시간 자정에 초기화하는 일반 알림 한도(0~100건)입니다. 긴급과 브리핑은 별도이며 한 번에 개별 기사 최대 3건을 보냅니다.
 - `quiet_start`와 `quiet_end`는 한국 시간(Asia/Seoul) 0~23 정수입니다. 기본은 23시부터 다음 날 07시 직전까지 긴급만 받습니다. 두 값을 같게 하면 야간 제한이 해제됩니다. 제한이 풀려도 6시간이 지난 기사는 개별 전송하지 않습니다.
-- `morning`을 켜면 오전 8시부터 9시 전까지 첫 성공 시 1회 브리핑합니다. 전날 23시~당일 08시 발행분 중 수집한 고유 URL 수, 관련 사건 수와 브리핑 시점의 기준을 충족한 상위 5건을 보냅니다. 개별 알림으로 받은 기사도 요약에 포함될 수 있습니다. 중단이나 출처 장애 시 실제 확보한 범위만 집계합니다. 오전 8시 이후 처음 시작하면 다음 날부터 적용됩니다.
+- `morning`을 켜면 오전 8시부터 9시 전까지 첫 성공 시 1회 브리핑합니다. 전날 21시부터 당일 08시 직전까지의 발행분 중 수집한 고유 URL 수, 관련 사건 수와 브리핑 시점의 기준을 충족한 상위 5건을 보냅니다. 당일 남은 주요 발표가 있으면 함께 표시합니다. 개별 알림으로 받은 기사도 요약에 포함될 수 있습니다. 한 기사에 최대 5종목, 주요 기사가 3건 이상이면 기사마다 최대 3종목을 표시합니다. 중단이나 출처 장애 시 실제 확보한 범위만 집계합니다. 오전 8시 이후 처음 시작하면 다음 날부터 적용됩니다.
 
 공개 Streamlit 앱의 **더보기 → 설정**은 안내와 실행 내역 링크만 제공합니다. 앱 프로필과 업로드 ZIP은 Actions와 동기화하지 않습니다. Actions는 `main`의 공개 소스와 `requirements-lock.txt`만으로 사용 흔적과 버전 조건을 대조합니다. 예를 들어 Pandas의 고정 버전과 `read_csv` 호출 후보를 확인합니다. 실제 배포 서버의 설치 버전이나 해당 코드의 실행 여부는 별도 확인이 필요합니다.
 

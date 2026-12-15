@@ -15,7 +15,10 @@ from src.agents import graph
 from src.analysis.datastore import get_store
 from src.briefing import feeds, pipeline, storage
 from src.llm.client import provider_and_model
-from src.ui import briefing as B, dashboard as D, market as M, monitor
+from src.ui import briefing as B
+from src.ui import calendar_view, monitor
+from src.ui import dashboard as D
+from src.ui import market as M
 from src.ui.style import css
 
 st.set_page_config(
@@ -97,8 +100,8 @@ if "brief_input" in st.session_state:
     D.navigate("에이전트 모니터")
 if "next_tab" in st.session_state:
     D.navigate(st.session_state.pop("next_tab"))
-home, news, project, market, more = st.tabs(
-    ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", D.MORE],
+home, news, project, market, calendar_tab, more = st.tabs(
+    ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", "캘린더", D.MORE],
     key="nav",
     on_change="rerun",
 )
@@ -126,12 +129,12 @@ with settings:
         st.markdown(
             "**10분 간격** · 80점 이상 · 하루 최대 10건  \n"
             "**23시~07시** · 긴급 뉴스만 전송 (90점 이상)  \n"
-            "**오전 8시 브리핑** · 기본 꺼짐"
+            "**오전 8시 종목 리포트** · 기본 꺼짐 · 캘린더에서 설정 만들기"
         )
         st.caption("한국 시간 기준 · 긴급 뉴스와 브리핑은 하루 한도에서 제외됩니다.")
         st.write(
             "저장소 관리자가 GitHub Actions에서 알림을 켜고 관심 종목, 기술, 제외 키워드와 "
-            "긴급 전용 여부를 설정합니다. 이 화면의 프로필과 업로드한 ZIP은 알림에 쓰이지 않습니다."
+            "긴급 전용 여부를 설정합니다. 캘린더에서 알림 설정을 만들 수 있습니다. 웹 프로필과 ZIP은 자동으로 전송되지 않습니다."
         )
         st.markdown(
             "[텔레그램 설정 가이드](https://github.com/LeeSeonho235/market-lens-ai/blob/main/docs/NEWS_ALERTS.md)"
@@ -143,6 +146,8 @@ if st.session_state.get("last_mode") != mode:
     st.session_state["last_mode"] = mode
     st.session_state.pop("result", None)
     st.session_state.pop("recent", None)
+with calendar_tab:
+    calendar_view.show(profile, offline=demo)
 with project:
     inv, label = B.inventory_editor()
 with news:
@@ -178,9 +183,8 @@ if pending:
 with home:
     D.overview(store, profile, mode, edition.items, cards, feedback, label, cache)
 with market:
-    if res:
-        if st.session_state.get("reused"):
-            st.caption("같은 사건의 세션 결과 재사용 · 추가 호출 없음")
+    if res and st.session_state.get("reused"):
+        st.caption("같은 사건의 세션 결과 재사용 · 추가 호출 없음")
     M.show(store, mode, palette, res)
     with st.expander("종목별 과거 사건 찾아보기"):
         M.explorer(store, palette)

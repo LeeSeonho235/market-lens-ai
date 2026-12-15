@@ -43,9 +43,12 @@ def main():
             wait()
 
         def tab(text):
-            if text in ("시연실", "설정", "에이전트 모니터", "백테스트"):
-                if page.get_by_role("tab", name="더보기").get_attribute("aria-selected") != "true":
-                    click("더보기", "tab")
+            if (
+                text in ("시연실", "설정", "에이전트 모니터", "백테스트")
+                and page.get_by_role("tab", name="더보기").get_attribute("aria-selected")
+                != "true"
+            ):
+                click("더보기", "tab")
             click(text, "tab")
             assert (
                 page.get_by_role("tab", name=text, exact=True).get_attribute(
@@ -73,7 +76,7 @@ def main():
 
         check("오늘의 브리핑")
         check("AI 응답 예시")
-        assert page.locator('[role="tablist"]:visible').first.get_by_role("tab").count() == 5
+        assert page.locator('[role="tablist"]:visible').first.get_by_role("tab").count() == 6
         dictionary = page.get_by_text("용어 사전", exact=True)
         dictionary.click()
         check("종목 수익률에서 SPY 수익률을 매일 빼고")
@@ -184,6 +187,7 @@ def main():
         for title, label in [
             ("프로젝트 영향", "project"),
             ("금융 분석", "market"),
+            ("캘린더", "calendar"),
             ("테크 브리핑", "briefing"),
             ("에이전트 모니터", "monitor"),
             ("백테스트", "backtest"),
@@ -199,7 +203,7 @@ def main():
             menus = page.locator('[role="tablist"]:visible')
             assert menus.count() == 2
             assert [m.get_by_role("tab").all_inner_texts() for m in menus.all()] == [
-                ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", "더보기"],
+                ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", "캘린더", "더보기"],
                 ["에이전트 모니터", "백테스트", "시연실", "설정"],
             ]
             check("하루 최대 10건")

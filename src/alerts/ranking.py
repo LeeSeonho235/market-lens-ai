@@ -202,7 +202,7 @@ def assess(item, settings, inv, now, corroborated=False):
         return None
     tickers = [
         t
-        for t in dict.fromkeys(t.upper() for t in settings.tickers)
+        for t in settings.tracked
         if impact.matches(title, config.TICKER_ALIASES.get(t, [t]))
     ]
     keywords = any(
@@ -240,7 +240,7 @@ def assess(item, settings, inv, now, corroborated=False):
     freshness = (
         10 if age <= timedelta(hours=2) else 7 if age <= timedelta(hours=6) else 3
     )
-    relation = "관심 종목" if tickers else "관심 분야" if keywords else "저장소 사용"
+    relation = "추적 종목" if tickers else "관심 분야" if keywords else "저장소 사용"
     factors = [
         (relation, 25),
         (kind + " 영향", effect),

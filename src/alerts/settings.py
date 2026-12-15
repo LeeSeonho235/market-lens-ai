@@ -21,7 +21,24 @@ class Settings(BaseModel):
         extra="forbid", strict=True, frozen=True, hide_input_in_errors=True
     )
 
+    # 기존 tickers는 관심 목록이다. 보유 종목은 공개 캐시나 로그에 쓰지 않는다.
     tickers: Terms = tuple(config.TICKERS)
+    holdings: tuple[
+        Annotated[
+            str,
+            StringConstraints(
+                strip_whitespace=True,
+                to_upper=True,
+                pattern=r"^[A-Za-z]{1,6}([.-][A-Za-z]{1,2})?$",
+            ),
+        ],
+        ...,
+    ] = Field(default=(), max_length=50)
+
+    @property
+    def tracked(self) -> tuple[str, ...]:
+        return tuple(sorted({t.upper() for t in (*self.tickers, *self.holdings)}))
+
     keywords: Terms = (
         "Gemini",
         "OpenAI",
