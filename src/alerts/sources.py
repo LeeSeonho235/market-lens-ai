@@ -17,6 +17,7 @@ from src.briefing import feeds, pipeline
 from src.data import edgar
 
 AGENT = "MarketLensAI/2.2 (+https://github.com/LeeSeonho235/market-lens-ai)"
+SECONDARY = {"sky", "quotelinks"}
 REPOS = {**feeds.REPOS, "Pandas": "pandas-dev/pandas"}
 RSS = {
     "fed": "https://www.federalreserve.gov/feeds/press_monetary.xml",
@@ -68,9 +69,10 @@ DEMO_TITLES = {row["title"].strip().casefold() for row in pipeline.examples()} |
 
 
 def _origin(provider, url, package):
-    if provider == "sec":
+    if provider in ("sec", "quotelinks"):
         cik = urlsplit(url).path.split("/")[4]
-        return "SEC EDGAR", ISSUERS[cik], f"www.sec.gov/Archives/edgar/data/{cik}/"
+        source = "SEC EDGAR" if provider == "sec" else "Quotelinks · SEC 공시"
+        return source, ISSUERS[cik], f"www.sec.gov/Archives/edgar/data/{cik}/"
     if provider != "github":
         return ORIGINS[provider]
     repo = REPOS[package]
@@ -95,7 +97,7 @@ def is_live(item):
         return (
             item["source"] == source
             and item["publisher"] == publisher
-            and item["official"] is (provider != "sky")
+            and item["official"] is (provider not in SECONDARY)
             and bool(item["title"].strip())
             and len(item["title"]) <= 350
             and _plain(item["title"]).casefold() not in DEMO_TITLES
@@ -125,9 +127,21 @@ def is_live(item):
 
 def _get(url):
     # 피드 안의 링크를 따라가지 않고 압축 해제된 응답의 크기도 제한한다.
+    headers = {"User-Agent": AGENT}
+    if url.startswith(edgar.BASE):
+        # 연락처를 다른 피드나 예비 공급자에 보내지 않는다.
+        contact = config.SEC_USER_AGENT
+        if (
+            contact
+            and contact.isascii()
+            and contact.isprintable()
+            and len(contact) <= 250
+        ):
+            headers["User-Agent"] = contact
+        headers["Accept-Encoding"] = "gzip, deflate"
     with requests.get(
         url,
-        headers={"User-Agent": AGENT},
+        headers=headers,
         stream=True,
         allow_redirects=False,
         timeout=8,
@@ -155,7 +169,7 @@ def _row(provider, title, url, stamp, summary="", **extra):
         provider=provider,
         source=source,
         publisher=publisher,
-        official=provider != "sky",
+        official=provider not in SECONDARY,
         title=_plain(title)[:350],
         url=url.strip(),
         published_at_utc=feeds.date_text(stamp),
@@ -229,61 +243,147 @@ def _advisories():
             )
 
 
+def _filing(provider, ticker, accession, doc, stamp):
+    # 원문은 항상 고정 SEC 경로로 조립한다. 외부에서 제공한 URL로 요청하지 않는다.
+    if not re.fullmatch(r"[0-9]{1,10}-[0-9]{2}-[0-9]{6}", accession):
+        raise ValueError("공시 번호 오류")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,200}\.html?", doc) or not feeds.date_text(
+        stamp
+    ):
+        raise ValueError("공시 문서 또는 시각 오류")
+    cik = int(config.SEC_CIKS[ticker])
+    title = f"{config.COMPANY_NAMES[ticker]} · 실적 발표 공시 · 8-K Item 2.02 · {stamp[:10]}"
+    url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{doc}"
+    return _row(provider, title, url, stamp)
+
+
 def _sec(ticker):
-    # 기존 EDGAR Item 2.02 기준. 원본 캐시와 과거 공시 아카이브는 사용하지 않는다.
     cik = config.SEC_CIKS[ticker]
-    data = json.loads(_get(f"{edgar.BASE}/CIK{cik}.json"))
+    url = f"{edgar.BASE}CIK{cik}.json"
+    # 일시적인 통신 장애만 한 번 재시도한다. 접근 제한은 즉시 존중한다.
+    try:
+        raw = _get(url)
+    except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
+        if isinstance(exc, requests.HTTPError) and (
+            exc.response is None
+            or exc.response.status_code not in (500, 502, 503, 504)
+            or exc.response.headers.get("Retry-After")
+        ):
+            raise
+        time.sleep(1)
+        raw = _get(url)
+    data = json.loads(raw)
     if int(data["cik"]) != int(cik):
         raise ValueError("CIK 불일치")
     recent = data["filings"]["recent"]
+    if not isinstance(recent["form"], list) or not recent["form"]:
+        raise ValueError("공시 목록 오류")
     for i, form in enumerate(recent["form"]):
-        if form != "8-K" or "2.02" not in recent["items"][i].split(","):
+        if form == "8-K" and "2.02" in (
+            v.strip() for v in recent["items"][i].split(",")
+        ):
+            yield _filing(
+                "sec",
+                ticker,
+                recent["accessionNumber"][i],
+                recent["primaryDocument"][i],
+                recent["acceptanceDateTime"][i],
+            )
+            break
+
+
+def _backup(ticker):
+    data = json.loads(
+        _get(f"https://api.quotelinks.com/v1/filings/{ticker}?form=8-K&limit=20")
+    )
+    if data["symbol"] != ticker or int(data["cik"]) != int(config.SEC_CIKS[ticker]):
+        raise ValueError("종목 불일치")
+    if not isinstance(data["filings"], list) or not data["filings"]:
+        raise ValueError("공시 목록 오류")
+    for filing in data["filings"]:
+        if (
+            filing["form"] != "8-K"
+            or not isinstance(filing["items"], list)
+            or "2.02" not in filing["items"]
+        ):
             continue
-        accession = recent["accessionNumber"][i].replace("-", "")
-        doc = recent["primaryDocument"][i]
-        stamp = recent["acceptanceDateTime"][i]
-        title = f"{config.COMPANY_NAMES[ticker]} · 실적 발표 공시 · 8-K Item 2.02 · {stamp[:10]}"
-        url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}/{doc}"
-        yield _row("sec", title, url, stamp)
+        row = _filing(
+            "quotelinks",
+            ticker,
+            filing["accession"],
+            filing["primary_document"],
+            filing["accepted"],
+        )
+        if filing["url"] != row["url"]:
+            raise ValueError("원문 불일치")
+        yield row
         break
 
 
-def collect() -> tuple[list[dict], dict[str, int | None]]:
-    """동일 API의 호출은 직렬화한다. 실패 시 원문이나 예외를 기록하지 않는다."""
+def _batch(jobs, pause=0, *, filings=False):
+    """오류 원문과 헤더는 공개하지 않는다. 차단 뒤의 미호출 항목을 분리한다."""
+    rows, status = [], {}
+    limited = False
+    for name, fetch in jobs.items():
+        if limited:
+            status[name] = "보류(호출 제한)"
+            continue
+        try:
+            candidates = list(fetch())
+            valid = [row for row in candidates if is_live(row)]
+            if valid or (filings and not candidates):
+                rows.extend(valid)
+                status[name] = len(valid)
+            else:
+                status[name] = "유효 항목 없음"
+        except requests.HTTPError as error:
+            code = error.response.status_code if error.response is not None else 0
+            limited = code in (403, 429)
+            status[name] = f"HTTP {code}" if code else "HTTP 오류"
+        except requests.Timeout:
+            status[name] = "시간 초과"
+        except requests.RequestException:
+            status[name] = "연결 오류"
+        except Exception:  # noqa: BLE001
+            status[name] = "응답 형식 오류"
+        if pause and not limited:
+            time.sleep(pause)
+    return rows, status
 
-    def batch(jobs, pause=0):
-        rows, status = [], {}
-        limited = False
-        for name, fetch in jobs.items():
-            status[name] = None
-            if limited:
-                continue
-            try:
-                valid = [row for row in fetch() if is_live(row)]
-                if valid:
-                    rows.extend(valid)
-                    status[name] = len(valid)
-            except requests.HTTPError as error:
-                limited = error.response is not None and error.response.status_code in (
-                    403,
-                    429,
-                )
-            except Exception:  # noqa: BLE001
-                # 타임아웃·형식 변경 등 개별 실패. 예외에 URL을 포함할 수 있다.
-                status[name] = None
-            finally:
-                if pause:
-                    time.sleep(pause)
-        return rows, status
 
+def _filings(backup_checked):
+    direct = {f"SEC {t}": lambda t=t: _sec(t) for t in config.SEC_CIKS}
+    rows, status = _batch(direct, 0.25, filings=True)
+    now = int(time.time())
+    backup = {}
+    for ticker in config.SEC_CIKS:
+        if isinstance(status[f"SEC {ticker}"], int):
+            continue
+        name = f"Quotelinks {ticker}"
+        # 하루 한 번 갱신되는 예비 출처는 직접 수집이 실패할 때 시간당 최대 한 번 재확인한다.
+        if 0 <= now - backup_checked.get(ticker, 0) < 3600:
+            status[name] = "재조회 대기"
+            continue
+        backup[name] = lambda t=ticker: _backup(t)
+    extra, counts = _batch(backup, 0.65, filings=True)
+    for ticker in config.SEC_CIKS:
+        if isinstance(counts.get(f"Quotelinks {ticker}"), int):
+            backup_checked[ticker] = now
+    return rows + extra, status | counts
+
+
+def collect(*, backup_checked=None) -> tuple[list[dict], dict[str, int | str]]:
+    """각 API는 직렬 호출한다. 개별 출처의 실패로 다른 출처를 중단하지 않는다."""
     github = {pkg: lambda p=pkg: _release(p) for pkg in REPOS}
     github["GHSA"] = _advisories
-    filings = {f"SEC {t}": lambda t=t: _sec(t) for t in config.SEC_CIKS}
     rows, status = [], {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        tasks = [pool.submit(batch, github), pool.submit(batch, filings, 0.25)]
+        tasks = [
+            pool.submit(_batch, github),
+            pool.submit(_filings, {} if backup_checked is None else backup_checked),
+        ]
         for name in RSS:
-            tasks.append(pool.submit(batch, {name: lambda p=name: _rss(p)}))
+            tasks.append(pool.submit(_batch, {name: lambda p=name: _rss(p)}))
         for task in tasks:
             result, counts = task.result()
             rows.extend(result)

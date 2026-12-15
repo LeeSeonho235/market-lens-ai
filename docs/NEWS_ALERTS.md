@@ -75,12 +75,15 @@ except Exception:
 | `TELEGRAM_BOT_TOKEN` | BotFather가 발급한 토큰 |
 | `TELEGRAM_CHAT_ID` | 본인의 대화방 번호 |
 | `NEWS_SETTINGS` | 선택 사항. 아래 JSON을 수정해 넣습니다. 생략하면 기본값을 씁니다. |
+| `SEC_USER_AGENT` | SEC 직접 조회 시 권장합니다. `MarketLensAI 이름 연락용이메일` 형식으로 영문 이름 또는 조직명과 본인이 관리하는 실제 이메일을 한 줄로 입력하세요. 이 연락처는 SEC에만 전달됩니다. |
 
 3. [Actions → Market Lens News](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml)에서 **Run workflow → main → dry-run → Run workflow**를 선택합니다. 실제 공개 피드를 평가하며 메시지 전송과 이력 저장을 모두 생략합니다. 이때 알림 대상이 0건이어도 정상입니다.
 4. 휴대폰으로 **연결 테스트를 한 번 받고 싶을 때만** 같은 메뉴에서 `test`를 선택합니다. 연결 확인 메시지 한 건을 보내며 실제 뉴스는 수집하지 않습니다. 이 모드는 예약을 꺼도 직접 실행할 수 있습니다.
 5. 자동 실행에 동의하면 **Settings → Secrets and variables → Actions → Variables → New repository variable**에서 `NEWS_ENABLED`를 만들고 값에 `true`를 입력합니다. 일반 변수에는 토큰을 저장하지 마세요.
-6. 바로 시작하려면 `monitor`를 수동 실행합니다. 이후 10분 간격으로 예약됩니다. 최초 정규 실행은 시작 시각만 기록합니다. 이후 발행된 기사부터 조건을 만족하면 실제 전송합니다.
+6. 예약은 `main`에서 매시 03·13·23·33·43·53분에 실행되도록 설정했습니다. 첫 예약을 기다리지 않고 시작하려면 `monitor`를 수동 실행합니다. 최초 정규 실행은 시작 시각만 기록합니다. 이후 발행된 기사부터 조건을 만족하면 실제 전송합니다.
 7. **Actions → Market Lens News → 최근 실행 → Summary**에서 KST 시각, 출처별 수집 건수와 실패, 관련 사건, 알림 대상 및 전송 성공 수를 봅니다. 다음 예약 실행의 이벤트가 **schedule**인지 확인하세요. 녹색 표시는 실행 성공을 뜻하며, 전송 성공 건수는 별도로 표시됩니다.
+
+**예약 여부 확인**은 [예약 실행 목록](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml?query=event%3Aschedule)에서 합니다. `NEWS_ENABLED=true` 상태에서 `main`의 워크플로 파일을 변경하면 `push`로 수집 점검만 실행합니다. 이때 텔레그램 인증정보를 전달하지 않고 이력도 바꾸지 않습니다. 이후 **schedule**로 시작한 `monitor`가 완료되고 수집 건수가 표시돼야 예약 수집이 확인됩니다. 직전 정규 실행 이력이 복원되면 지난 시간도 표시합니다. 30분 이상이면 실행 간격을 확인하라는 문구가 나옵니다.
 
 **중지와 재개**는 `NEWS_ENABLED` 값을 `false`와 `true`로 바꿉니다. 이미 진행 중인 실행은 Actions에서 직접 취소합니다. 수동 테스트까지 막으려면 워크플로 화면의 **… → Disable workflow**를 사용합니다. 다시 켤 때는 **Enable workflow**와 변수 값을 모두 확인하세요.
 
@@ -123,7 +126,9 @@ except Exception:
 
 90점 이상 긴급, 80~89점 중요, 60~79점 참고, 그 밖은 일반입니다. 광고와 추측, 단순 시세 보도를 규칙으로 걸러냅니다. 한국어 설명은 분류별 문구이며, 영문 원문 발췌와 구분합니다. 자동 번역이나 투자 판단을 수행하지 않습니다. 출처의 실제 독립성이나 모든 후속 보도를 완벽하게 판별할 수는 없습니다.
 
-- 금융은 [연준 통화정책](https://www.federalreserve.gov/feeds/feeds.htm), [미 연방관보 BIS](https://www.federalregister.gov/developers/documentation/api/v1), [SEC EDGAR](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)의 5개 기업별 최신 8-K Item 2.02, NVIDIA Newsroom, AMD IR, [Sky News Business](https://news.sky.com/info/rss)를 사용합니다. SEC는 프로젝트 주소로 식별하고 요청 사이에 0.25초를 두어 초당 10회 제한 아래로 유지합니다.
+- 금융은 [연준 통화정책](https://www.federalreserve.gov/feeds/feeds.htm), [미 연방관보 BIS](https://www.federalregister.gov/developers/documentation/api/v1), [SEC EDGAR](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)의 5개 기업별 최신 8-K Item 2.02, NVIDIA Newsroom, AMD IR, [Sky News Business](https://news.sky.com/info/rss)를 사용합니다. SEC에는 등록한 `SEC_USER_AGENT`를 보냅니다. 비어 있거나 한 줄의 출력 가능한 ASCII 250자 이내가 아니면 프로젝트 주소로 식별합니다. 요청 간격은 최소 0.25초이며 시간 초과, 연결 오류, 일부 5xx 응답에만 한 번 더 시도합니다. HTTP 403·429에서는 해당 공급자의 추가 호출을 중단합니다.
+- SEC 직접 수집에 실패하거나 호출을 보류한 종목만 [Quotelinks](https://www.quotelinks.com/api/sec-fundamentals/)에서 8-K 최근 20건 중 실적 발표 항목을 확인합니다. 종목과 회사 식별번호(CIK), 공시 번호 형식, 접수 시각, SEC 원문 주소를 검사하고 출처를 구분합니다. 일반 보도 점수를 적용하며 원문 링크가 같으면 한 번만 처리합니다. 요청 간격은 최소 0.65초입니다. 정규 실행에서 예비 조회에 성공하면 이력이 유지되는 동안 해당 종목의 예비 조회를 한 시간 쉽니다. SEC 직접 조회는 매번 진행합니다.
+- 예비 출처는 [개인 비상업적 이용 전용](https://www.quotelinks.com/tos.html)입니다. 데이터 재배포는 금지됩니다. API 응답 전문은 저장하지 않습니다. 하루 한 번 갱신돼 새 공시가 늦게 반영될 수 있습니다. 최초 접수 시각 기준 6시간을 넘긴 공시는 개별 알림에서 빠집니다.
 - 기술은 Google Blog, Python Insider, OpenAI Status, GitHub의 LangGraph·Streamlit·Google Gen AI·OpenAI Python·Pandas 최신 릴리스와 검토된 pip 보안 공지 최근 30건입니다. [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)는 정규 실행 기준 시간당 36회로 비인증 IP당 60회 한도 이내지만 공유 IP와 수동 실행의 영향이 있습니다. 403·429 발생 시 해당 API의 남은 요청을 중단합니다.
 - 공개 제목·발행 시각·링크와 일부 짧은 요약만 다룹니다. 원문 페이지를 따라가거나 명령·HTML을 실행하지 않습니다. 개인 열람 용도로 사용하고 출처별 이용 조건을 준수하세요. 출처와 시간대가 검증되지 않은 자료, 가상 예시와 시연 제목은 제외합니다. 모든 뉴스, 모든 종목의 공시나 모든 보안 공지를 포괄하지 않습니다.
 - GitHub Actions는 `main`에서 10분 간격으로 예약합니다. 6분 제한과 동시 실행 방지를 적용합니다. [GitHub 예약 정책](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)에 따라 혼잡할 때 지연 또는 누락될 수 있고, 공개 저장소 활동이 60일간 없으면 자동으로 비활성화될 수 있습니다. 정확한 시각이나 무중단 운영을 보장하지 않습니다.
@@ -136,7 +141,9 @@ except Exception:
 | 증상 | 확인할 사항 |
 |---|---|
 | 워크플로가 없음 | 기본 브랜치가 `main`인지, `.github/workflows/news-alerts.yml`이 병합됐는지, Actions가 허용됐는지 확인 |
-| Skipped 또는 자동 실행 없음 | `NEWS_ENABLED`가 **Variables**에 `true`로 등록됐는지 확인. 비활성화된 경우 Enable workflow 실행 |
+| Skipped 또는 자동 실행 없음 | `NEWS_ENABLED`가 **Variables**에 `true`로 등록됐는지 확인. 비활성화된 경우 Enable workflow 실행. 예약 목록이 비어 있으면 기본 브랜치와 GitHub Actions 서비스 상태를 확인. 수동 monitor로 한 번 수집할 수 있음 |
+| SEC 항목의 HTTP 403·429 | 접근 거절 또는 호출 제한. SEC용 연락처와 다음 실행 결과 확인. 보류는 같은 공급자의 나머지 요청을 보내지 않았다는 뜻 |
+| SEC 0 또는 Quotelinks 0 | 조회한 범위에 8-K Item 2.02가 없음. 재조회 대기는 최근 예비 조회에 성공해 다시 요청하지 않은 상태 |
 | 설정 오류 | JSON의 큰따옴표, 소문자 true/false, 마지막 쉼표, 정수 범위 확인. 선택 Secret을 삭제하면 기본값 복원 |
 | 연결 실패 | 봇을 시작했는지, 봇 차단 여부, 두 Secret의 이름·공백·번호 확인. 토큰이 유출됐으면 BotFather의 `/revoke`로 폐기하고 새 토큰 등록 |
 | 성공인데 알림 없음 | 최초 실행, 수집 시각, 최소 점수, 제외 단어, 야간·개수 제한과 중복 여부 확인. 필요하면 `test`로 연결만 점검 |

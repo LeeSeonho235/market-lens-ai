@@ -42,22 +42,38 @@ def run(mode):
     except ValueError:
         summary("NEWS_SETTINGS JSON의 항목명, 자료형과 범위를 확인하세요.")
         return 1
-    rows, status = sources.collect()
-    summary(f"### {mode} · {now:%Y-%m-%d %H:%M} KST")
-    summary(
-        " / ".join(
-            f"{name} {n if n is not None else '실패'}" for name, n in status.items()
-        )
-    )
-    if not any(n is not None for n in status.values()):
-        summary("모든 출처 수집 실패")
-        return 1
     stamp = int(now.timestamp())
     hist = (
         History(started=stamp, checked=stamp)
         if dry
         else History.restore(HISTORY, stamp)
     )
+    trigger = {
+        "schedule": "예약 실행 (schedule)",
+        "workflow_dispatch": "수동 실행",
+        "push": "워크플로 변경 점검 (push)",
+    }.get(os.getenv("GITHUB_EVENT_NAME"), "로컬 실행")
+    summary(f"### {mode} · {trigger} · {now:%Y-%m-%d %H:%M} KST")
+    if not dry and hist.checked < stamp:
+        gap = (stamp - hist.checked) // 60
+        summary(f"직전 monitor 실행 이후 {gap}분 경과")
+        if gap >= 30:
+            summary(
+                "실행 간격이 30분 이상입니다. Actions의 schedule 기록을 확인하세요."
+            )
+    rows, status = sources.collect(backup_checked=hist.backup_checked)
+    summary(
+        " / ".join(
+            f"{name} {n if n is not None else '실패'}" for name, n in status.items()
+        )
+    )
+    if any(name.startswith("Quotelinks ") for name in status):
+        summary(
+            "SEC 직접 수집에 문제가 있습니다. Quotelinks는 하루 한 번 갱신되어 최신 공시가 늦을 수 있습니다."
+        )
+    if not any(isinstance(n, int) for n in status.values()):
+        summary("모든 출처 수집 실패")
+        return 1
     try:
         report = process(rows, settings, hist, now, None if dry else deliver)
     finally:

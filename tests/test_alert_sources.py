@@ -34,7 +34,10 @@ def test_partial_failure_timeouts_and_rate_limits(monkeypatch):
     assert len(rows) == counts.pop("fed") == 1
     assert rows[0]["published_at_utc"] == STAMP
     assert rows[0]["title"] == "Federal Reserve issues FOMC statement"
-    assert set(counts.values()) == {None}
+    assert counts["LangGraph"] == "HTTP 429"
+    assert counts["GHSA"] == "보류(호출 제한)"
+    assert counts["SEC TSLA"] == counts["Quotelinks TSLA"] == "시간 초과"
+    assert set(counts.values()) == {"HTTP 429", "시간 초과", "보류(호출 제한)"}
     assert sum("api.github.com" in c.args[0] for c in get.call_args_list) == 1
 
 
@@ -129,3 +132,147 @@ def test_release_repo_and_tag(monkeypatch):
     assert sources.is_live(row) and "deprecated API" in row["summary"]
     assert not sources.is_live(row | {"tag": "v4.9"})
     assert not sources.is_live(row | {"package": "OpenAI"})
+
+
+def backup_data(ticker):
+    cik = int(sources.config.SEC_CIKS[ticker])
+    return {
+        "symbol": ticker,
+        "cik": cik,
+        "filings": [
+            {
+                "form": "8-K",
+                "items": ["2.02", "9.01"],
+                "accession": "0001045810-26-000001",
+                "primary_document": "report.htm",
+                "accepted": STAMP,
+                "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/000104581026000001/report.htm",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("code", [403, 429])
+def test_sec_limits_backup_and_cooldown(monkeypatch, code):
+    def fetch(url):
+        if url.startswith(sources.edgar.BASE):
+            assert url == "https://data.sec.gov/submissions/CIK0001045810.json"
+            raise requests.HTTPError("do not log", response=Mock(status_code=code))
+        ticker = url.split("/")[-1].split("?")[0]
+        assert (
+            url == f"https://api.quotelinks.com/v1/filings/{ticker}?form=8-K&limit=20"
+        )
+        return json.dumps(backup_data(ticker))
+
+    get = Mock(side_effect=fetch)
+    sleep = Mock()
+    monkeypatch.setattr(sources, "_get", get)
+    monkeypatch.setattr(sources.time, "sleep", sleep)
+    monkeypatch.setattr(sources.time, "time", lambda: 10000)
+    checks = {}
+    rows, status = sources._filings(checks)
+    assert len(rows) == 5 and get.call_count == 6
+    assert status["SEC NVDA"] == f"HTTP {code}"
+    assert status["SEC TSLA"] == "보류(호출 제한)"
+    assert status["Quotelinks TSLA"] == 1
+    assert "do not log" not in str(status)
+    assert all(sources.is_live(row) and not row["official"] for row in rows)
+    assert rows[0]["publisher"] == "nvidia.com" and rows[0]["published_at_utc"] == STAMP
+    assert all(c.args[0] >= 0.5 for c in sleep.call_args_list)
+    assert checks == dict.fromkeys(sources.config.SEC_CIKS, 10000)
+    rows, status = sources._filings(checks)
+    assert rows == [] and status["Quotelinks NVDA"] == "재조회 대기"
+    assert get.call_count == 7
+    monkeypatch.setattr(sources.time, "time", lambda: 13600)
+    assert len(sources._filings(checks)[0]) == 5
+
+
+def test_sec_retry_and_valid_empty_results(monkeypatch):
+    empty = lambda t: json.dumps(
+        {
+            "cik": int(sources.config.SEC_CIKS[t]),
+            "filings": {"recent": {"form": ["10-Q"]}},
+        }
+    )
+    get = Mock(
+        side_effect=[
+            requests.Timeout(),
+            empty("NVDA"),
+            requests.HTTPError(response=Mock(status_code=503, headers={})),
+            empty("TSLA"),
+            empty("AAPL"),
+            empty("MSFT"),
+            empty("AMD"),
+        ]
+    )
+    monkeypatch.setattr(sources, "_get", get)
+    monkeypatch.setattr(sources.time, "sleep", lambda _: None)
+    rows, status = sources._filings({})
+    assert rows == [] and get.call_count == 7
+    assert status == {f"SEC {ticker}": 0 for ticker in sources.config.SEC_CIKS}
+
+
+def test_sec_backup_for_failed_ticker_only(monkeypatch):
+    def fetch(url):
+        if url.startswith(sources.edgar.BASE):
+            ticker = next(t for t, cik in sources.config.SEC_CIKS.items() if cik in url)
+            if ticker == "MSFT":
+                raise requests.HTTPError(
+                    response=Mock(status_code=503, headers={"Retry-After": "60"})
+                )
+            return json.dumps(
+                {
+                    "cik": int(sources.config.SEC_CIKS[ticker]),
+                    "filings": {"recent": {"form": ["10-Q"]}},
+                }
+            )
+        assert "filings/MSFT?" in url
+        raise requests.HTTPError(response=Mock(status_code=429))
+
+    get = Mock(side_effect=fetch)
+    monkeypatch.setattr(sources, "_get", get)
+    monkeypatch.setattr(sources.time, "sleep", lambda _: None)
+    rows, status = sources._filings({})
+    assert rows == [] and get.call_count == 6 and status["SEC AMD"] == 0
+    assert status["SEC MSFT"] == "HTTP 503" and status["Quotelinks MSFT"] == "HTTP 429"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"symbol": "TSLA"},
+        {"cik": 1},
+        {"url": "https://example.com/"},
+        {"accession": "../bad"},
+        {"accepted": "unknown"},
+        {"primary_document": "../bad.htm"},
+    ],
+)
+def test_backup_rejects_untrusted_records(monkeypatch, change):
+    data = backup_data("NVDA")
+    if "symbol" in change or "cik" in change:
+        data.update(change)
+    else:
+        data["filings"][0].update(change)
+    monkeypatch.setattr(sources, "_get", lambda _: json.dumps(data))
+    with pytest.raises(ValueError):
+        list(sources._backup("NVDA"))
+
+
+def test_contact_header_stays_at_sec(monkeypatch):
+    contact = "MarketLensAI Admin alerts@example.org"
+    monkeypatch.setattr(sources.config, "SEC_USER_AGENT", contact)
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status_code = 200
+    get = Mock(return_value=response)
+    monkeypatch.setattr(requests, "get", get)
+    sources._get(sources.edgar.BASE + "CIK0001045810.json")
+    assert get.call_args.kwargs["headers"]["User-Agent"] == contact
+    assert not get.call_args.kwargs["allow_redirects"]
+    for url in ("https://api.quotelinks.com/v1/filings/NVDA", sources.RSS["fed"]):
+        sources._get(url)
+        assert contact not in str(get.call_args)
+    monkeypatch.setattr(sources.config, "SEC_USER_AGENT", contact + "\r\nBad: value")
+    sources._get(sources.edgar.BASE + "CIK0001045810.json")
+    assert get.call_args.kwargs["headers"]["User-Agent"] == sources.AGENT

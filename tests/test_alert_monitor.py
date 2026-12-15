@@ -207,7 +207,15 @@ def test_cli_no_secrets_dry_run_and_connection_test(
 
 def test_actions_and_original_database():
     workflow = (config.ROOT / ".github/workflows/news-alerts.yml").read_text()
-    assert 'cron: "*/10 * * * *"' in workflow and "workflow_dispatch:" in workflow
+    assert 'cron: "3,13,23,33,43,53 * * * *"' in workflow
+    assert "workflow_dispatch:" in workflow and "branches: [main]" in workflow
+    assert 'paths: [".github/workflows/news-alerts.yml"]' in workflow
+    assert (
+        "github.event_name == 'schedule' && 'monitor' || inputs.mode || 'dry-run'"
+        in workflow
+    )
+    assert "secrets.SEC_USER_AGENT" in workflow
+    assert workflow.count("env.MODE != 'dry-run' && secrets.TELEGRAM_") == 2
     assert "contents: read" in workflow and ": write" not in workflow
     assert "cancel-in-progress: false" in workflow and "timeout-minutes:" in workflow
     assert "cache/restore@" in workflow and "cache/save@" in workflow
@@ -243,3 +251,44 @@ def test_six_bundled_gemini_scenarios(tmp_path, monkeypatch):
             )
     finally:
         datastore.reset_store()
+
+
+def test_monitor_reports_actual_trigger_and_preserves_old_cache(
+    tmp_path, monkeypatch, capsys, quick
+):
+    path = tmp_path / "state.json"
+    now = int(datetime.now(UTC).timestamp())
+    path.write_text(json.dumps({"started": now - 2700, "checked": now - 1900}))
+    monkeypatch.setattr(cli, "HISTORY", path)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:" + "x" * 30)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-123456789")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    send = Mock()
+    monkeypatch.setattr(cli.telegram, "send", send)
+
+    def collect(*, backup_checked):
+        backup_checked["NVDA"] = now
+        return [], {"SEC NVDA": "HTTP 403", "Quotelinks NVDA": 0}
+
+    monkeypatch.setattr(cli.sources, "collect", collect)
+    assert cli.run("monitor") == 0
+    text = capsys.readouterr().out
+    assert "예약 실행 (schedule)" in text and "30분 이상" in text
+    assert "SEC NVDA HTTP 403" in text and "Quotelinks NVDA 0" in text
+    restored = History.model_validate_json(path.read_text())
+    assert restored.started == now - 2700 and restored.backup_checked == {"NVDA": now}
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    old = path.read_bytes()
+    assert cli.run("dry-run") == 0 and old == path.read_bytes()
+    assert "변경 점검 (push)" in capsys.readouterr().out
+    monkeypatch.setattr(
+        cli.sources,
+        "collect",
+        Mock(
+            return_value=([], {"SEC NVDA": "HTTP 403", "SEC TSLA": "보류(호출 제한)"})
+        ),
+    )
+    assert cli.run("monitor") == 1 and old == path.read_bytes()
+    send.assert_not_called()

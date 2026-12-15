@@ -33,6 +33,7 @@ class History(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     started: int
     checked: int
+    backup_checked: dict[str, int] = Field(default_factory=dict)
     day: str = ""
     ordinary: int = 0
     briefed: str = ""
