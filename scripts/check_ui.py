@@ -190,6 +190,21 @@ def main():
         ]:
             tab(title)
             shot(label + "-390")
+        tab("설정")
+        page.get_by_text("텔레그램 뉴스 알림 · 24시간 모니터링", exact=True).first.click()
+        check("읽기 전용 안내")
+        for width, height in [(390, 844), (1440, 900)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_timeout(450)
+            menus = page.locator('[role="tablist"]:visible')
+            assert menus.count() == 2
+            assert [m.get_by_role("tab").all_inner_texts() for m in menus.all()] == [
+                ["개요", "테크 브리핑", "프로젝트 영향", "금융 분석", "더보기"],
+                ["에이전트 모니터", "백테스트", "시연실", "설정"],
+            ]
+            check("하루 최대 10건")
+            assert page.get_by_role("link", name="최근 수집 및 전송 결과").get_attribute("href").endswith("/actions/workflows/news-alerts.yml")
+            shot(f"alerts-{width}")
         assert not failures, failures
         browser.close()
 

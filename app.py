@@ -121,6 +121,22 @@ with settings:
         )
     profile = B.profile_editor()
     st.caption("프로필은 이 컴퓨터에 저장됩니다. 시장 데이터와 개인 설정은 분리됩니다.")
+    with st.expander("텔레그램 뉴스 알림 · 24시간 모니터링"):
+        st.caption("읽기 전용 안내 · 아래 값은 기본값입니다. 실제 설정과 실행 상태는 GitHub에서 확인하세요.")
+        st.markdown(
+            "**10분 간격** · 80점 이상 · 하루 최대 10건  \n"
+            "**23시~07시** · 긴급 뉴스만 전송 (90점 이상)  \n"
+            "**오전 8시 브리핑** · 기본 꺼짐"
+        )
+        st.caption("한국 시간 기준 · 긴급 뉴스와 브리핑은 하루 한도에서 제외됩니다.")
+        st.write(
+            "저장소 관리자가 GitHub Actions에서 알림을 켜고 관심 종목, 기술, 제외 키워드와 "
+            "긴급 전용 여부를 설정합니다. 이 화면의 프로필과 업로드한 ZIP은 알림에 쓰이지 않습니다."
+        )
+        st.markdown(
+            "[텔레그램 설정 가이드](https://github.com/LeeSeonho235/market-lens-ai/blob/main/docs/NEWS_ALERTS.md)"
+            "　·　[최근 수집 및 전송 결과](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml)"
+        )
     with st.expander("금융 그래프와 검증 규칙"):
         M.system()
 if st.session_state.get("last_mode") != mode:

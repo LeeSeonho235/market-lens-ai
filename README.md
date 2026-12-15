@@ -11,6 +11,10 @@
 
 ![대시보드](docs/SCREENSHOTS/overview-1440.png)
 
+## v2.2 · 휴대폰 뉴스 알림
+
+[텔레그램 설치와 GitHub Actions 설정](docs/NEWS_ALERTS.md)에서 별도 예약 작업을 켤 수 있다. 기본값은 꺼짐이다. 켜면 앱을 닫아도 10분 간격으로 공개 피드를 확인하고 80점 이상을 알린다. 유료 모델을 호출하지 않으며 앱 프로필과 ZIP은 전송하지 않는다. [최근 실행 내역](https://github.com/LeeSeonho235/market-lens-ai/actions/workflows/news-alerts.yml)에서 수집·전송 결과를 확인한다.
+
 ## 먼저 실행하기
 
 1. Python 3.12를 설치한다. GitHub에서 **Code → Download ZIP**을 눌러 압축을 모두 풀거나, `git clone https://github.com/LeeSeonho235/market-lens-ai.git`으로 내려받는다. 기존 복사본이 있다면 작업을 저장한 뒤 `main` 브랜치에서 `git pull --ff-only origin main`을 실행한다.
@@ -49,7 +53,7 @@ python scripts/offline_demo.py
 
 프로젝트를 혼자 사용하는 로컬 환경에서 `.env.example`을 참고해 `.env`에 공급자와 모델, 해당 키를 설정한다. 키는 Git에 포함하지 않는다. `python -m streamlit run app.py --server.address 127.0.0.1` 실행 후 설정에서 라이브를 고른다. 테크 브리핑의 공개 피드 조회는 유료 모델 키 없이도 가능하다. 데모 전용 시작 스크립트는 라이브 전환을 잠근다.
 
-- 수집은 사용자가 시작하거나 연결 중 자동 갱신을 켰을 때만 진행한다. 공급자별 수동 5분, 자동 10분 간격이다. 실패·빈 응답에는 마지막 성공분을 유지한다. ‘신규 수집’은 이번 세션의 마지막 갱신과 직전 캐시의 기사 차이다.
+- 앱 안의 피드 수집은 사용자가 시작하거나 연결 중 자동 갱신을 켰을 때만 진행한다. 공급자별 수동 5분, 자동 10분 간격이다. 실패·빈 응답에는 마지막 성공분을 유지한다. ‘신규 수집’은 이번 세션의 마지막 갱신과 직전 캐시의 기사 차이다.
 - 선택한 P0·P1 심층 분석 및 금융 분석은 모델 API 비용이 발생할 수 있다. 공개 기사만 입력한다. `LLM_TIMEOUT_SECONDS` 기본값은 개별 요청당 12초다. 입력·출력 100만 토큰당 USD 단가를 `LLM_INPUT_USD_PER_MILLION`과 `LLM_OUTPUT_USD_PER_MILLION`에 설정하면 추정 비용을 표시한다. 공급자 청구서와 다를 수 있다.
 - `data/.local/`은 개인 설정, 피드백, 피드와 일반 앱의 작업 DB를 담는다. 해당 폴더, `.env`, 프롬프트·기사·API 응답이 들어 있는 실사용 DB를 배포하지 않는다. `scripts/build_all.py`, `scripts/update_prices.py`, `scripts/build_demo_cache.py`는 데이터를 변경하거나 유료 호출을 할 수 있으므로 시연을 위해 실행할 필요가 없다.
 
